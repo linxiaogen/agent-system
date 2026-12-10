@@ -145,6 +145,18 @@ let currentRun = null;
 let streamBubble = null;      // 正在追加 token 的气泡
 const toolCards = new Map();  // call_id -> {card, name}
 let session = {write_enabled: false, authenticated: false};
+let ended = false;            // 这次回放是否已经跑到终点（决定 onerror 要不要报"中断"）
+
+
+function fmtTime(iso) {
+  // 事件里的 ts 是 UTC；直接 slice 会显示成 8 小时前，必须转本地时区
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso).slice(0, 19).replace("T", " ");
+  const pad = (n) => String(n).padStart(2, "0");
+  return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate())
+    + " " + pad(date.getHours()) + ":" + pad(date.getMinutes());
+}
 
 function push(container, node) {
   container.appendChild(node);
@@ -216,6 +228,10 @@ function render(event) {
       entry.box.appendChild(el("pre", "out", (data.ok ? "✓ " : "✗ ") + (data.output || "")));
       const dur = entry.head.querySelector(".dur");
       if (dur && data.duration_ms != null) dur.textContent = data.duration_ms + "ms";
+      // 结果到达时把整张卡片挪到时间线末尾：不然它停在「决定调用」那里，
+      // 而审批卡片排在它后面，看上去像命令在批准之前就执行了（真机踩过）。
+      const wrapper = entry.box.parentElement;
+      if (wrapper && wrapper.parentElement) wrapper.parentElement.appendChild(wrapper);
       timeline.scrollTop = timeline.scrollHeight;
     }
     return;
@@ -280,18 +296,21 @@ function render(event) {
   }
 
   if (type === "run.paused") {
+    ended = true;
     const line = el("div", "status warn", "— 已暂停，等你审批或回答 —");
     push(timeline, line);
     return;
   }
 
   if (type === "run.finished") {
+    ended = true;
     const line = el("div", "status ok", "— run 结束 —");
     push(timeline, line);
     return;
   }
 
   if (type === "run.failed") {
+    ended = true;
     const line = el("div", "status err",
       "— run 失败：" + (data.error || data.reason || "") + " —");
     push(timeline, line);
@@ -315,12 +334,15 @@ function openRun(run) {
   const timeline = document.getElementById("timeline");
   timeline.innerHTML = "";
   streamBubble = null;
+  ended = false;
   toolCards.clear();
 
   source = new EventSource("/api/runs/" + encodeURIComponent(run.run_id) + "/events");
   source.onmessage = (message) => render(JSON.parse(message.data));
   source.onerror = () => {
-    document.getElementById("status").textContent += " · 连接结束";
+    // 回放到终点时服务端会正常关流，浏览器同样会触发 onerror——
+    // 那不是错误，别在状态栏留个「连接结束」误导人。
+    if (!ended) document.getElementById("status").textContent += " · 连接中断";
     source.close();
   };
 
@@ -346,7 +368,7 @@ function renderRuns(runs) {
     row.appendChild(el("span", "meta", run.events + " 事件"));
     item.appendChild(row);
     item.appendChild(el("div", "task", run.task || "(无任务描述)"));
-    item.appendChild(el("div", "meta", (run.updated_at || "").slice(0, 19).replace("T", " ")));
+    item.appendChild(el("div", "meta", fmtTime(run.updated_at)));
     item.onclick = () => openRun(run);
     list.appendChild(item);
   });
@@ -375,7 +397,7 @@ async function showHistory() {
       tr.appendChild(el("td", null, String(snap.step)));
       tr.appendChild(el("td", null, snap.source || "-"));
       tr.appendChild(el("td", null, String(snap.messages)));
-      tr.appendChild(el("td", null, String(snap.ts || "").slice(0, 19).replace("T", " ")));
+      tr.appendChild(el("td", null, fmtTime(snap.ts)));
       const cmd = el("td", null, "");
       const code = el("code", null, "agent replay " + currentRun + " --step " + snap.index);
       cmd.appendChild(code);
@@ -419,7 +441,7 @@ async function loadSession() {
     box.textContent = "未登录";
     login.style.display = "inline-block";
     composer.style.display = "none";
-    document.getElementById("mode").textContent = "只读回放";
+    document.getElementById("mode").textContent = "回放（可写）";
   }
 }
 
