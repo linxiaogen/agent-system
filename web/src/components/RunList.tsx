@@ -56,6 +56,7 @@ export function RunList({ runs, currentRun, onSelect }: Props) {
 
             <div
               className={`mt-1 truncate text-[12.5px] ${active ? "text-text" : "text-text/85"}`}
+              title={run.task ?? undefined}
             >
               {run.task || "（无任务描述）"}
             </div>

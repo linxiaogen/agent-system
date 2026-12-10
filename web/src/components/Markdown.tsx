@@ -48,12 +48,37 @@ function parseBlocks(text: string): ReactNode[] {
   const lines = text.split("\n");
   const out: ReactNode[] = [];
   let code: string[] | null = null;
+  let list: { ordered: boolean; items: string[] } | null = null;
   let key = 0;
+
+  // 连续的列表项攒成一个 ul / ol 再输出：裸 <li> 语义不对，缩进也全靠猜
+  const flushList = () => {
+    if (!list) return;
+    const items = list.items;
+    const ordered = list.ordered;
+    out.push(
+      ordered ? (
+        <ol key={key++}>
+          {items.map((item, index) => (
+            <li key={index}>{inline(item)}</li>
+          ))}
+        </ol>
+      ) : (
+        <ul key={key++}>
+          {items.map((item, index) => (
+            <li key={index}>{inline(item)}</li>
+          ))}
+        </ul>
+      ),
+    );
+    list = null;
+  };
 
   for (let i = 0; i < lines.length; i += 1) {
     const raw = lines[i] ?? "";
 
     if (raw.trim().startsWith("```")) {
+      flushList();
       if (code) {
         out.push(
           <pre key={key++}>
@@ -72,11 +97,13 @@ function parseBlocks(text: string): ReactNode[] {
     }
 
     if (!raw.trim()) {
+      flushList();
       continue;
     }
 
     // 表格：表头行 + 分隔行
     if (isTableRow(raw) && isSeparator(lines[i + 1] ?? "")) {
+      flushList();
       const header = cells(raw);
       const rows: string[][] = [];
       i += 2;
@@ -112,28 +139,32 @@ function parseBlocks(text: string): ReactNode[] {
 
     const heading = raw.match(/^\s*#{1,6}\s+(.*)$/);
     if (heading?.[1]) {
+      flushList();
       out.push(<h3 key={key++}>{inline(heading[1])}</h3>);
       continue;
     }
 
     const bullet = raw.match(/^\s*[-*+]\s+(.*)$/);
     if (bullet?.[1]) {
-      out.push(<li key={key++}>• {inline(bullet[1])}</li>);
+      if (list?.ordered) flushList();
+      list ??= { ordered: false, items: [] };
+      list.items.push(bullet[1]);
       continue;
     }
 
     const numbered = raw.match(/^\s*(\d+)[.)]\s+(.*)$/);
     if (numbered?.[2]) {
-      out.push(
-        <li key={key++}>
-          {numbered[1]}. {inline(numbered[2])}
-        </li>,
-      );
+      if (list && !list.ordered) flushList();
+      list ??= { ordered: true, items: [] };
+      list.items.push(`${numbered[1]}. ${numbered[2]}`);
       continue;
     }
 
+    flushList();
     out.push(<p key={key++}>{inline(raw)}</p>);
   }
+
+  flushList();
 
   if (code) {
     out.push(

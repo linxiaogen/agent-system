@@ -118,6 +118,44 @@ body {
   }
 }
 
+/* 运行中的不确定进度条：一条光带从左扫到右 */
+@keyframes sweeper {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(430%);
+  }
+}
+
+.sweeper {
+  animation: sweeper 1.9s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sweeper {
+    animation: none;
+  }
+}
+
+/* 滚动区上下边缘做一点淡出，长内容不会硬碰状态栏和输入框 */
+.scroll-fade {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 10px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 10px),
+    transparent 100%
+  );
+}
+
 /* ------------------------------- Markdown -------------------------------- */
 .md {
   font-size: 13px;
@@ -137,10 +175,23 @@ body {
   margin: 5px 0;
   white-space: pre-wrap;
 }
+.md ul,
+.md ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.md ul {
+  list-style: disc;
+}
+.md ol {
+  list-style: decimal;
+}
 .md li {
   margin: 3px 0;
-  padding-left: 17px;
-  text-indent: -17px;
+  padding-left: 2px;
+}
+.md li::marker {
+  color: var(--color-dim);
 }
 .md strong {
   color: #f0f5fb;
@@ -174,6 +225,10 @@ body {
   border-collapse: collapse;
   margin: 8px 0;
   font-size: 12px;
+  /* 按内容自然宽度排布，再由外层容器横向滚动：
+     否则六列的表格会被压扁，"输入可控性"这种表头会变成竖排 */
+  width: max-content;
+  min-width: 100%;
 }
 .md th,
 .md td {
@@ -186,4 +241,5 @@ body {
   background: var(--color-panel2);
   font-weight: 600;
   color: #e6edf5;
+  white-space: nowrap;
 }

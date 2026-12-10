@@ -33,6 +33,14 @@ describe("Markdown", () => {
     expect(out).toContain("<td>1</td>");
   });
 
+  it("列表渲染成 ul / ol，而不是散的 li", () => {
+    const out = html("- 第一条\n- 第二条\n\n1. 甲\n2. 乙");
+
+    expect(out).toContain("<ul>");
+    expect(out).toContain("<ol>");
+    expect(out.match(/<li>/g)).toHaveLength(4);
+  });
+
   it("标题 / 粗体 / 列表 / 行内代码", () => {
     const out = html("## 检查结果\n\n- 第一条 **重点**\n- 第二条 `code`");
 

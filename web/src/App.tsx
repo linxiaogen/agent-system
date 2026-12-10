@@ -202,6 +202,12 @@ export default function App() {
         </aside>
 
         <main className="relative flex min-w-0 flex-1 flex-col">
+          {/* 运行中的不确定进度条：给人的信号是"它还在动" */}
+          {current?.status === "running" && (
+            <div className="h-[2px] shrink-0 overflow-hidden bg-line/25">
+              <div className="sweeper h-full w-1/4 bg-accent/70" />
+            </div>
+          )}
           <StatusBar
             run={current}
             budget={timeline.budget}
@@ -216,7 +222,17 @@ export default function App() {
           />
 
           <div className="flex min-h-0 flex-1">
-            <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto">
+            <div ref={scrollRef} className="scroll-fade min-w-0 flex-1 overflow-y-auto">
+              {current?.task && (
+                <div className="mx-auto w-full max-w-[1120px] px-5 pt-4">
+                  <div className="rounded-lg border border-line/60 bg-panel/40 px-3.5 py-2">
+                    <div className="text-[10.5px] tracking-wider text-dim/70">任务</div>
+                    <div className="mt-0.5 text-[12.5px] leading-relaxed text-text/90">
+                      {current.task}
+                    </div>
+                  </div>
+                </div>
+              )}
               <Timeline
                 blocks={timeline.blocks}
                 canAct={canAct}
