@@ -299,7 +299,18 @@ function render(event) {
   }
 
   if (type === "msg.completed") {
-    if (streamBubble && data.text) streamBubble.textContent = data.text;
+    // 流式时是纯文本（逐字追加，换 Markdown 会闪烁）；收尾时整体换成 Markdown，
+    // 这样 agent 回答里的表格/代码块/列表才好看。
+    if (data.text) {
+      if (!streamBubble) {
+        const wrap = el("div", "ev");
+        streamBubble = el("div", "bubble agent");
+        wrap.appendChild(streamBubble);
+        push(timeline, wrap);
+      }
+      streamBubble.textContent = "";
+      streamBubble.appendChild(markdownBox(data.text));
+    }
     streamBubble = null;
     if (data.tool_calls && data.tool_calls.length) {
       const {node, box} = card("", el("span", "label", "决定调用 " + data.tool_calls.length + " 个工具"));
