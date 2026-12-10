@@ -165,6 +165,7 @@ pip install -e ".[web]"                    # 首次要装 fastapi / uvicorn
 cd web
 npm install          # 第一次
 npm run build        # tsc --noEmit + vite build → ../server/web/static
+npm test             # vitest：blocks.ts（事件 → 时间线）的 16 条用例
 npm run dev          # 开发模式：5173，/api 自动代理到 8000，支持热更新
 ```
 
@@ -279,7 +280,9 @@ web/                     前端源码：Vite + React + TS + Tailwind
   src/types.ts           事件协议类型（照服务器实际字段写）
   src/useRunStream.ts    SSE 订阅：指数退避重连 + 30fps 合批 + seq 去重
   src/blocks.ts          事件流 → 时间线块（纯函数，好测）
-  src/components/        Timeline / ToolCard / ApprovalCard / DiffView / Composer…
+  src/blocks.test.ts     16 条 vitest 用例
+  src/components/        Timeline / ToolCard / ApprovalCard / AskCard /
+                         DiffView / ArtifactsPane / HistoryPanel / Composer…
 Dockerfile               多阶段：Node 构建前端 → Python 运行时（非 root，单 worker）
 docker-compose.yml       app + 可选 Caddy
 Caddyfile                反代，SSE 关缓冲

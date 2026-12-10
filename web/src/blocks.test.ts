@@ -1,0 +1,228 @@
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { buildTimeline } from "./blocks";
+import type { RunEvent } from "./types";
+
+let seq = 0;
+
+beforeEach(() => {
+  seq = 0;
+});
+
+/** 造一条事件。字段名照服务器实际发出来的写，写错这里也会暴露。 */
+function event(type: string, data: Record<string, unknown>): RunEvent {
+  seq += 1;
+  return {
+    run_id: "run-test",
+    seq,
+    ts: "2026-01-01T00:00:00+00:00",
+    type,
+    data,
+  } as unknown as RunEvent;
+}
+
+const delta = (text: string) => event("msg.delta", { text, node: "agent" });
+const completed = (text: string) =>
+  event("msg.completed", { text, node: "agent", tool_calls: [], usage: null });
+const call = (callId: string, name: string, args: Record<string, unknown> = {}) =>
+  event("tool.call", { call_id: callId, name, args });
+const result = (callId: string, name: string, ok: boolean, output: string, ms = 10) =>
+  event("tool.result", { call_id: callId, name, ok, output, duration_ms: ms });
+
+describe("消息流", () => {
+  it("连续的 msg.delta 合并成一个流式气泡", () => {
+    const { blocks } = buildTimeline([delta("你"), delta("好"), delta("呀")]);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ kind: "agent", text: "你好呀", streaming: true });
+  });
+
+  it("msg.completed 用完整文本覆盖，并结束流式状态", () => {
+    const { blocks } = buildTimeline([delta("你"), delta("好"), completed("你好世界")]);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ kind: "agent", text: "你好世界", streaming: false });
+  });
+
+  it("新的 delta 会开一个新气泡，不会接到上一条完成的消息里", () => {
+    const { blocks } = buildTimeline([delta("第一"), completed("第一"), delta("第二")]);
+
+    expect(blocks.map((block) => block.kind)).toEqual(["agent", "agent"]);
+    expect(blocks[1]).toMatchObject({ text: "第二", streaming: true });
+  });
+
+  it("没有文本的 msg.completed（纯工具调用那轮）不产生气泡", () => {
+    const { blocks } = buildTimeline([completed("")]);
+    expect(blocks).toHaveLength(0);
+  });
+});
+
+describe("工具调用", () => {
+  it("tool.result 按 call_id 配对到 tool.call 上", () => {
+    const { blocks } = buildTimeline([call("c1", "read_file"), result("c1", "read_file", true, "文件内容")]);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      kind: "tool",
+      name: "read_file",
+      result: { ok: true, output: "文件内容", durationMs: 10 },
+    });
+  });
+
+  it("结果到达后卡片挪到末尾——否则它会停在调用时的位置，排在审批卡片前面", () => {
+    const { blocks } = buildTimeline([
+      call("c1", "read_file"),
+      completed("读完了"),
+      result("c1", "read_file", true, "内容"),
+    ]);
+
+    expect(blocks.map((block) => block.kind)).toEqual(["agent", "tool"]);
+  });
+
+  it("找不到对应调用时也建一张卡（比如从中间开始回放）", () => {
+    const { blocks } = buildTimeline([result("c9", "run_command", false, "boom")]);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ kind: "tool", name: "run_command", result: { ok: false } });
+  });
+});
+
+describe("审批", () => {
+  it("approval.resolved 按 request_id 配回审批卡片", () => {
+    const { blocks } = buildTimeline([
+      event("approval.requested", {
+        request_id: "ap1",
+        reason: "删除文件或目录",
+        calls: [{ call_id: "c1", name: "run_command", args: { command: "rm -rf x" } }],
+      }),
+      event("approval.resolved", {
+        request_id: "ap1",
+        decision: "deny",
+        status: "denied",
+        kind: "approval",
+        reason: "用户拒绝",
+        call_ids: ["c1"],
+      }),
+    ]);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      kind: "approval",
+      reason: "删除文件或目录",
+      resolved: { decision: "deny", status: "denied" },
+    });
+  });
+
+  it("只看到决议（没有原请求）时退化成一行状态，不至于崩", () => {
+    const { blocks } = buildTimeline([
+      event("approval.resolved", {
+        decision: "approve",
+        status: "approved",
+        kind: "approval",
+        reason: "",
+        call_ids: [],
+      }),
+    ]);
+
+    expect(blocks[0]).toMatchObject({ kind: "status", tone: "ok" });
+  });
+});
+
+describe("预算", () => {
+  it("budget.updated 汇总成状态栏要的预算对象（不进时间线）", () => {
+    const timeline = buildTimeline([
+      event("budget.updated", { step: 3, max_steps: 30, tokens_used: 1234, max_tokens: 200000 }),
+    ]);
+
+    expect(timeline.blocks).toHaveLength(0);
+    expect(timeline.budget).toEqual({
+      step: 3,
+      maxSteps: 30,
+      tokensUsed: 1234,
+      maxTokens: 200000,
+    });
+  });
+});
+
+describe("fanout / team", () => {
+  it("fanout：拆任务 + 每路结论 + 收齐", () => {
+    const { blocks } = buildTimeline([
+      event("fanout.planned", { subtasks: ["看 A", "看 B"], duration_ms: 900 }),
+      event("worker.result", {
+        index: 0,
+        subtask: "看 A",
+        text: "A 没问题",
+        duration_ms: 1200,
+      }),
+      event("fanout.joined", { count: 2, duration_ms: 50 }),
+    ]);
+
+    expect(blocks.map((block) => block.kind)).toEqual(["fanout", "worker", "status"]);
+    expect(blocks[0]).toMatchObject({ subtasks: ["看 A", "看 B"] });
+    expect(blocks[1]).toMatchObject({ index: 0, text: "A 没问题", stopped: false });
+  });
+
+  it("team：派活 / worker / 评审 / 收尾 各自成块，worker 的 meta 带 steps 和 tools", () => {
+    const { blocks } = buildTimeline([
+      event("team.planned", {
+        round: 1,
+        assignments: [{ role: "调研员", brief: "读 README" }],
+        duration_ms: 800,
+      }),
+      event("team.worker", {
+        round: 1,
+        index: 0,
+        role: "调研员",
+        brief: "读 README",
+        text: "结论 A",
+        steps: 5,
+        tools: 9,
+        stopped: true,
+        duration_ms: 3000,
+      }),
+      event("team.review", { round: 1, verdict: "revise", feedback: "缺 B", duration_ms: 700 }),
+      event("team.accepted", { round: 2, forced: true }),
+    ]);
+
+    expect(blocks.map((block) => block.kind)).toEqual([
+      "teamPlan",
+      "worker",
+      "teamReview",
+      "teamAccepted",
+    ]);
+    expect(blocks[1]).toMatchObject({
+      stopped: true,
+      meta: expect.stringContaining("steps=5"),
+    });
+    expect(blocks[2]).toMatchObject({ verdict: "revise", feedback: "缺 B" });
+    expect(blocks[3]).toMatchObject({ forced: true });
+  });
+});
+
+describe("终态与未知事件", () => {
+  it("run.failed 生成失败块", () => {
+    const { blocks } = buildTimeline([event("run.failed", { error: "PermissionError: data" })]);
+
+    expect(blocks[0]).toMatchObject({ kind: "failure", text: "PermissionError: data" });
+  });
+
+  it("run.finished 生成一行结束状态", () => {
+    const { blocks } = buildTimeline([event("run.finished", { usage: null })]);
+
+    expect(blocks[0]).toMatchObject({ kind: "status", tone: "ok" });
+  });
+
+  it("不认识的事件被忽略，不影响其他块", () => {
+    const { blocks } = buildTimeline([
+      event("some.future.event", { anything: 1 }),
+      delta("还在"),
+    ]);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ kind: "agent", text: "还在" });
+  });
+
+  it("空事件流返回空时间线", () => {
+    expect(buildTimeline([])).toEqual({ blocks: [], budget: null });
+  });
+});

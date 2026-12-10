@@ -7,11 +7,25 @@ interface Props {
   connected: boolean;
   retries: number;
   ended: boolean;
+  artifactCount: number;
+  artifactsOpen: boolean;
   onCancel: () => void;
   onHistory: () => void;
+  onToggleArtifacts: () => void;
 }
 
-export function StatusBar({ run, budget, connected, retries, ended, onCancel, onHistory }: Props) {
+export function StatusBar({
+  run,
+  budget,
+  connected,
+  retries,
+  ended,
+  artifactCount,
+  artifactsOpen,
+  onCancel,
+  onHistory,
+  onToggleArtifacts,
+}: Props) {
   const live = run?.status === "running";
 
   return (
@@ -47,6 +61,16 @@ export function StatusBar({ run, budget, connected, retries, ended, onCancel, on
           取消运行
         </button>
       )}
+
+      <button
+        type="button"
+        onClick={onToggleArtifacts}
+        className={`rounded-md border px-2 py-0.5 hover:bg-panel2 ${
+          artifactsOpen ? "border-accent/50 text-accent" : "border-line"
+        }`}
+      >
+        产物 {artifactCount > 0 ? `(${artifactCount})` : ""}
+      </button>
 
       <button
         type="button"

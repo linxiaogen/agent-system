@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "./api";
 import { buildTimeline } from "./blocks";
+import type { Block } from "./blocks";
+import { ArtifactsPane } from "./components/ArtifactsPane";
 import { Composer } from "./components/Composer";
+import { HistoryPanel } from "./components/HistoryPanel";
 import { LoginForm } from "./components/LoginForm";
 import { RunList } from "./components/RunList";
 import { StatusBar } from "./components/StatusBar";
@@ -10,12 +13,16 @@ import { Timeline } from "./components/Timeline";
 import type { RunMode, RunSummaryRow, Session } from "./types";
 import { useRunStream } from "./useRunStream";
 
+type Artifact = Extract<Block, { kind: "artifact" }>;
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [runs, setRuns] = useState<RunSummaryRow[]>([]);
   const [current, setCurrent] = useState<RunSummaryRow | null>(null);
   const [nonce, setNonce] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [artifactsOpen, setArtifactsOpen] = useState(true);
   const currentRef = useRef<RunSummaryRow | null>(null);
   currentRef.current = current;
 
@@ -111,20 +118,10 @@ export default function App() {
     }
   }, [refreshRuns]);
 
-  const showHistory = useCallback(async () => {
-    const runId = currentRef.current?.run_id;
-    if (!runId) return;
-    try {
-      const payload = await api.history(runId);
-      window.alert(
-        payload.snapshots
-          .map((snap) => `#${snap.index} step=${snap.step} 消息=${snap.messages}`)
-          .join("\n") || "没有快照",
-      );
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-  }, []);
+  const artifacts = useMemo(
+    () => timeline.blocks.filter((block): block is Artifact => block.kind === "artifact"),
+    [timeline.blocks],
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -155,36 +152,46 @@ export default function App() {
           <RunList runs={runs} currentRun={current?.run_id ?? null} onSelect={setCurrent} />
         </aside>
 
-        <main className="flex min-w-0 flex-1 flex-col">
+        <main className="relative flex min-w-0 flex-1 flex-col">
           <StatusBar
             run={current}
             budget={timeline.budget}
             connected={stream.connected}
             retries={stream.retries}
             ended={stream.ended}
+            artifactCount={artifacts.length}
+            artifactsOpen={artifactsOpen}
             onCancel={() => void cancel()}
-            onHistory={() => void showHistory()}
+            onHistory={() => setHistoryOpen(true)}
+            onToggleArtifacts={() => setArtifactsOpen((value) => !value)}
           />
 
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <Timeline
-              blocks={timeline.blocks}
-              canAct={canAct}
-              onDecide={(decision) => {
-                const runId = currentRef.current?.run_id;
-                if (runId) void resume(runId, { [decision]: true });
-              }}
-              onAnswer={(text) => {
-                const runId = currentRef.current?.run_id;
-                if (runId) void resume(runId, { answer: text });
-              }}
-            />
+          <div className="flex min-h-0 flex-1">
+            <div className="min-w-0 flex-1 overflow-y-auto">
+              <Timeline
+                blocks={timeline.blocks}
+                canAct={canAct}
+                onDecide={(decision) => {
+                  const runId = currentRef.current?.run_id;
+                  if (runId) void resume(runId, { [decision]: true });
+                }}
+                onAnswer={(text) => {
+                  const runId = currentRef.current?.run_id;
+                  if (runId) void resume(runId, { answer: text });
+                }}
+              />
+            </div>
+
+            {artifactsOpen && (
+              <ArtifactsPane artifacts={artifacts} onClose={() => setArtifactsOpen(false)} />
+            )}
           </div>
 
-          <Composer
-            disabled={!session?.authenticated}
-            onCreate={create}
-          />
+          <Composer disabled={!session?.authenticated} onCreate={create} />
+
+          {historyOpen && current && (
+            <HistoryPanel runId={current.run_id} onClose={() => setHistoryOpen(false)} />
+          )}
         </main>
       </div>
     </div>

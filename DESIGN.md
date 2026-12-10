@@ -216,8 +216,10 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 
 ## 8. 前端
 
-三栏：run 列表 / 事件时间线 / 产物。组件：`Timeline`、`ToolCard`、`ApprovalCard`、
-`DiffView`、`Composer`、`StatusBar`、`AskCard`、`LoginForm`、`RunList`、`Markdown`
+三栏：run 列表 / 事件时间线 / **产物**（写过的文件 + diff，可收起）。组件：
+`Timeline`、`ToolCard`（**可折叠**，输出超过 800 字符自动收起）、`ApprovalCard`、
+`AskCard`、`DiffView`、`Composer`、`StatusBar`、`RunList`、`LoginForm`、`Markdown`、
+`ArtifactsPane`、`HistoryPanel`（快照列表 + 可复制的 `agent replay` 命令）
 ——都在 `web/src/components/`，一件一个文件。
 
 承诺的三条，实现情况：
@@ -228,9 +230,12 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 | 增量渲染节流 ~30fps | ✅ 事件先进缓冲，每 33ms 才 `setState` 一次 |
 | 不做乐观更新，事件流唯一真相 | ✅ 界面全部由 `blocks.ts` 从事件折叠出来；审批按钮点了也只是发请求，等 `approval.resolved` 事件回来才改状态 |
 
-额外的：事件协议在 `web/src/types.ts` 里是**判别式联合**（discriminated union），
-字段写错编译期就报错——上一版 vanilla 里我把 `call_id` 写成 `id`、`output` 写成
-`result`，运行时才表现为界面上少了一块。
+额外的：
+
+- 事件协议在 `web/src/types.ts` 里是**判别式联合**（discriminated union），字段写错
+  编译期就报错。写这个类型时当场发现 `api.history` 的返回结构我是凭记忆写的
+  （写成 `next`，实际是 `checkpoint_id` / `results`）
+- `blocks.ts` 是纯函数，配了 16 条 vitest 用例（`npm test`）
 
 ---
 
@@ -337,9 +342,10 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
    `rm -f` 被拦后，模型改用 `python -c "os.remove(...)"` 删同样的文件。已补规则，
    但这是打地鼠；真正隔离要靠容器（§9 最后一行说的就是这个）。
 3. **没有用户体系**：单口令 + 签名 cookie，改口令 = 所有会话失效；没有按用户权限。
-4. **前端没有自动化测试**：有 `tsc --noEmit` 类型检查兜底，也有 Python 侧断言
-   「index.html 引用的 js/css 必须能取到」（防白屏、防忘 build），但组件行为、
-   事件折叠逻辑（`blocks.ts`）还没有单测——它是纯函数，接 vitest 就能测。
+4. **前端测试只覆盖纯逻辑**：`blocks.ts`（事件 → 时间线）有 16 条 vitest 用例，
+   `tsc --noEmit` 兜类型，Python 侧还有「index.html 引用的 js/css 必须能取到」
+   兜白屏；但组件行为、DOM 交互、SSE 重连退避都还没有测试（要接
+   `@testing-library/react` + `jsdom`）。
 5. **EventStore / 回放游标**：SSE 的重连靠自己重放 + `seq` 去重，没有独立的事件库，
    所以「跨 run 检索事件」做不到。
 
