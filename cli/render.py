@@ -150,3 +150,47 @@ class ConsoleSink:
         self.console.print(
             Text(f"  └ 收齐 {data.get('count')} 路结论，汇总中…", style="dim")
         )
+
+    # ------------------------------------------------------------------ #
+    # 团队协作（M4）
+    # ------------------------------------------------------------------ #
+    def _on_team_planned(self, data: dict) -> None:
+        assignments = data.get("assignments") or []
+        line = Text("👥 ")
+        line.append(f"派活（第 {data.get('round')} 轮，{len(assignments)} 个 worker）", style="cyan")
+        self.console.print(line)
+        for item in assignments:
+            self.console.print(
+                Text(f"   · {item.get('role')}：{_preview(item.get('brief'), 90)}", style="dim")
+            )
+
+    def _on_team_worker(self, data: dict) -> None:
+        line = Text("  ")
+        line.append(f"├ [{data.get('index')}] {data.get('role')}", style="cyan")
+        line.append(
+            f"  第{data.get('round')}轮 steps={data.get('steps')} tools={data.get('tools')}",
+            style="dim",
+        )
+        line.append(f"  {data.get('duration_ms')}ms", style="dim")
+        if data.get("stopped"):
+            line.append("  ⚠ 预算耗尽", style="yellow")
+        self.console.print(line)
+        self.console.print(Text(f"    {_preview(data.get('text'), 150)}", style="dim"))
+
+    def _on_team_review(self, data: dict) -> None:
+        ok = data.get("verdict") == "accept"
+        line = Text("  ")
+        line.append("🔍 评审：" + ("通过" if ok else "要返工"), style="green" if ok else "yellow")
+        if not ok:
+            line.append(f"  {_preview(data.get('feedback'), 120)}", style="dim")
+        self.console.print(line)
+
+    def _on_team_revise(self, data: dict) -> None:
+        items = data.get("assignments") or []
+        self.console.print(
+            Text(f"  ↻ 再派 {len(items)} 份补充调研（第 {data.get('round')} 轮）", style="yellow")
+        )
+
+    def _on_team_accepted(self, data: dict) -> None:
+        note = "（轮数到顶，强制收尾）" if data.get("forced") else ""
+        self.console.print(Text(f"  ✅ 收尾 {note}", style="green"))

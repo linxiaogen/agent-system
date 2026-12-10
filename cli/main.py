@@ -28,6 +28,7 @@ from server.events import EventBus, JsonlEventSink
 from server.graph.build import build_agent
 from server.graph.fanout import build_fanout_agent
 from server.graph.state import initial_state
+from server.graph.team import build_team_agent
 from server.obs import new_run_id
 from server.store.checkpoints import DEFAULT_DB, open_checkpointer, read_state, thread_config
 from server.stream.translate import Translator
@@ -452,6 +453,80 @@ async def _fanout(
     }
 
 
+async def _team(
+    task: str,
+    workspace: Path,
+    n: int,
+    model,
+    *,
+    db_path: str | Path | None = None,
+) -> dict:
+    """supervisor 分派 N 个 worker 子图并发调研；评审不够就再派一轮。
+
+    同样不打印流式 token：worker 是子图，各路增量会交错。
+    """
+    run_id = new_run_id()
+    bus, sink = _bus_for(run_id, stream=False)
+    translator = Translator(bus)
+
+    inputs = {
+        "task": task,
+        "workspace": str(workspace),
+        "assignments": [],
+        "results": [],
+        "review": "",
+        "summary": "",
+        "round": 1,
+    }
+    config = {"configurable": {"thread_id": run_id}, "recursion_limit": 40}
+
+    console.print(f"[dim]run_id={run_id}  workspace={workspace}  worker={n}[/dim]\n")
+    console.print(Panel(task, title="任务（team）", border_style="blue"))
+    bus.emit(
+        "run.started",
+        mode="team",
+        task=task,
+        workspace=str(workspace),
+        model=getattr(model, "model_name", "?"),
+        n=n,
+    )
+
+    summary = ""
+    results: list[dict] = []
+    try:
+        async with open_checkpointer(db_path or DEFAULT_DB) as saver:
+            graph = build_team_agent(
+                model=model,
+                workspace=str(workspace),
+                logger=bus,
+                n=n,
+                checkpointer=saver,
+                usage=translator.usage,
+            )
+            await _drive(graph, inputs, config, translator, bus)
+            snapshot = await graph.aget_state(config)
+            summary = str(snapshot.values.get("summary") or "")
+            results = list(snapshot.values.get("results") or [])
+    finally:
+        sink.close()
+
+    console.print()
+    if summary:
+        console.print(Panel(summary, title="结论", border_style="green"))
+    usage = translator.usage
+    console.print(
+        f"[dim]tokens: in={usage['input_tokens']} out={usage['output_tokens']} "
+        f"total={usage['total_tokens']}  调研 {len(results)} 份  日志: {sink.path}[/dim]"
+    )
+    return {
+        "run_id": run_id,
+        "final": summary,
+        "usage": translator.usage,
+        "log": str(sink.path),
+        "results": results,
+    }
+
+
 # --------------------------------------------------------------------------- #
 # 命令
 # --------------------------------------------------------------------------- #
@@ -494,6 +569,25 @@ def fanout(
         raise typer.Exit(code=2)
 
     asyncio.run(_fanout(task, ws, n, make_model(model)))
+
+
+@app.command()
+def team(
+    task: str = typer.Argument(..., help="交给团队的任务"),
+    workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w", help="工作目录"),
+    n: int = typer.Option(2, "--workers", "-n", help="worker 数量（1-4）"),
+    model: str | None = typer.Option(None, "--model", help="覆盖 LLM_MODEL"),
+) -> None:
+    """supervisor 分派 N 个 worker（子图，能自己读代码）并发调研，再评审汇总。"""
+    ws = workspace.resolve()
+    if not ws.exists():
+        console.print(f"[red]工作目录不存在：{ws}[/red]")
+        raise typer.Exit(code=2)
+    if not 1 <= n <= 4:
+        console.print(f"[red]--workers 只能是 1-4，你给了 {n}[/red]")
+        raise typer.Exit(code=2)
+
+    asyncio.run(_team(task, ws, n, make_model(model)))
 
 
 @app.command()

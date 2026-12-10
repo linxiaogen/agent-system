@@ -2,9 +2,9 @@
 
 用 LangGraph 从零搭的 agent，CLI + Web（Web 在 M1 之后加入）。设计见 [DESIGN.md](DESIGN.md)。
 
-**当前进度：M3** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
-持久化：进程被杀也能接着跑）、M2（人机暂停：危险操作审批 + agent 反问）之上，
-加了 **`Send` 扇出**：一个任务拆 N 路并发，reducer 合并后汇总。
+**当前进度：M4** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
+持久化）、M2（人机暂停：审批 + 反问）、M3（`Send` 扇出）之上，加了
+**supervisor + 子图 worker**：worker 从「叶子节点」升级成真正的 agent，能自己读代码。
 
 ---
 
@@ -94,6 +94,38 @@ planner 传下去的《工作区材料》（文件树 + README / DESIGN / pyproj
 要让它自己读代码、跑命令，得等 M4 把 worker 换成**子图**。所以 `fanout` 适合
 「基于文档的多角度评审」，不适合「必须翻代码才能回答」的任务——那种用 `agent run`。
 
+## supervisor + 子图 worker（M4）
+
+```powershell
+# 两个 worker 各自读代码，supervisor 评审后再收尾
+.\.venv\Scripts\agent.exe team "弄清主图结构：有哪些节点、边怎么连、gate 何时触发" -w . -n 2
+```
+
+```
+START → supervisor ──Send×N──► worker[子图] ×N ──► supervisor ──┬─ accept → END
+          ▲                                                     │
+          └──────────── revise（reflection 回环）───────────────┘
+```
+
+和 `fanout` 的根本差别是 **worker 是什么**：
+
+| | worker 形态 | 能做什么 |
+|---|---|---|
+| `fanout`（M3） | 叶子节点，一次模型调用 | 只能读 planner 喂进去的材料 |
+| `team`（M4） | **子图**，完整 agent⇄tools 循环 | 自己列目录、读文件、决定看什么 |
+
+supervisor 一个节点两种角色，靠 `results` 是否为空区分：空 ⇒ 拆活并 `Send` 并发；
+非空 ⇒ 评审，够用就写 summary，不够就带着 feedback 再派一轮。`max_rounds` 兜底，
+防止自我反省到天亮——到顶就强制收尾，并把「已到上限」写进结论。
+
+worker 只给**只读工具**（list_files / read_file）：它们是调研员，不是改代码的；
+执行类动作留给 `agent run`。这顺手也避开了在子图里弹审批的复杂度。
+
+**踩过的坑**：worker 的步数预算必须写进 system prompt。早先没写，它会一路读完所有
+相关文件，然后在「该作答」的前一步被砍掉，只留下一句「已达到步数上限」当结论。
+现在 prompt 里明说「你最多 N 轮，最后一轮必须直接给结论」；真撞了预算也会被标成
+`stopped`，不会当成有效结论汇总。
+
 ## 测试（不需要 API key）
 
 ```powershell
@@ -112,6 +144,7 @@ server/graph/nodes.py    agent 节点（调模型 + 记日志 + 预算）
 server/graph/routes.py   条件边：有 tool_calls → tools，否则 → END
 server/graph/build.py    唯一知道"图长什么样"的地方
 server/graph/fanout.py   M3 的扇出图：planner → Send×N → worker×N → reduce
+server/graph/team.py     M4 的团队图：supervisor → Send×N → worker[子图] → 评审/返工
 server/graph/policy.py   审批策略：哪些命令必须先问人
 server/tools/base.py     路径沙箱 / 输出裁剪 / unified diff
 server/tools/fs.py       list / read / write / edit，全部经过路径沙箱
@@ -152,6 +185,9 @@ SSE 的 `Last-Event-ID` 断线补发需要它。写/改文件会额外产出 `ar
 | `Send` 扇出（map） | M3 | `fanout.py` 的 `planner`：`Command(goto=[Send(...), ...])` |
 | reducer 合并（reduce） | M3 | `FanoutState.findings` 上的 `Annotated[list, operator.add]` |
 | 并行 tool calls | M3 | `ToolNode` 对一条消息里的多个调用并发执行（`test_fanout.py` 用墙钟时间验证） |
+| 子图 subgraph | M4 | `team.py` 的 `worker_graph`（`build_agent` 编译）+ 在 `worker()` 里 `ainvoke` |
+| supervisor 编排 | M4 | `team.py` 的 `supervisor`：一个节点按 `results` 是否为空切换「派活 / 评审」 |
+| reflection 回环 | M4 | `team.py` 的 revise 分支（带着 feedback 再派一轮，`max_rounds` 兜底） |
 
 **刻意没做**：没用 `create_agent` / `create_react_agent`。高层封装会把循环藏起来，
 M2 学完 `interrupt()` 之后再回头看它们。
