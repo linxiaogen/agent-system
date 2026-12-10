@@ -1,0 +1,155 @@
+"""流式翻译层：把 LangGraph 的流变成领域事件。
+
+``translate.py`` 是**整个项目里唯一** import LangGraph / LangChain 消息类型的模块
+（DESIGN.md §7 的硬约束）。它存在的原因很实际：框架的 ``updates`` / ``messages``
+是内部形状，升级就变；而 ``Event`` 是我的产品契约，CLI 和 Web 都只认它。
+
+对应关系：
+
+| 流 | 事件 |
+|---|---|
+| ``messages`` 里的 ``AIMessageChunk`` | ``msg.delta``（流式增量） |
+| ``updates`` 的 ``agent`` 节点 | ``msg.completed``（整段 + 工具调用意图） |
+| ``updates`` 的 ``tools`` 节点 | ``tool.result`` / ``artifact.created`` |
+| ``updates`` 的 ``__interrupt__`` | ``approval.requested`` / ``ask.requested`` |
+
+``tool.call`` 从 AI 消息的 ``tool_calls`` 里发：模型「说要调什么」和工具「真的调完」
+是两件事，UI 需要先看到前者（工具还没跑完时就得显示卡片）。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+
+from server.events import EventBus
+
+#: ``artifact`` 里这些键单独成事件，不塞进 ``tool.result`` 的数据里
+_ARTIFACT_KEYS = {"diff", "path", "kind"}
+
+
+class Translator:
+    """一条 run 一个实例：持有累计 usage 与最后一段回答文本。"""
+
+    def __init__(self, bus: EventBus) -> None:
+        self.bus = bus
+        self.usage: dict[str, int] = {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+        }
+        self.final_text = ""
+
+    # ------------------------------------------------------------------ #
+    # 入口
+    # ------------------------------------------------------------------ #
+    def feed(self, mode: str, payload: Any) -> None:
+        """喂一个 ``graph.astream(stream_mode=[...])`` 的 (mode, payload)。"""
+        if mode == "messages":
+            self._on_message_chunk(payload)
+        elif mode == "updates":
+            self._on_update(payload)
+        # 其他 stream_mode（custom / values）当前不用，静默忽略
+
+    # ------------------------------------------------------------------ #
+    # messages：模型 token 增量
+    # ------------------------------------------------------------------ #
+    def _on_message_chunk(self, payload: Any) -> None:
+        chunk, _meta = payload if isinstance(payload, tuple) else (payload, None)
+        # messages 流里 ToolMessage 也会混进来，工具输出由 updates 分支负责
+        if not isinstance(chunk, AIMessageChunk):
+            return
+        text = chunk.content
+        if isinstance(text, str) and text:
+            self.bus.emit("msg.delta", text=text)
+
+    # ------------------------------------------------------------------ #
+    # updates：节点跑完的输出
+    # ------------------------------------------------------------------ #
+    def _on_update(self, payload: Any) -> None:
+        # 中断（审批 / 反问）在 updates 里是一个特殊 key，不是节点更新
+        interrupts = (payload or {}).get("__interrupt__")
+        if interrupts:
+            for item in interrupts:
+                self._on_interrupt(item)
+
+        for node, update in (payload or {}).items():
+            if node == "__interrupt__":
+                continue
+            if not isinstance(update, dict):
+                continue
+            for message in update.get("messages") or []:
+                if isinstance(message, AIMessage):
+                    self._on_ai_message(node, message)
+                elif isinstance(message, ToolMessage):
+                    self._on_tool_message(message)
+
+    def _on_interrupt(self, item: Any) -> None:
+        """把 ``Interrupt`` 翻译成请求事件：审批还是反问，由 payload 里的 kind 决定。"""
+        value = getattr(item, "value", item)
+        request_id = getattr(item, "id", None)
+        if not isinstance(value, dict):
+            self.bus.emit("ask.requested", request_id=request_id, question=str(value))
+            return
+
+        kind = value.get("kind")
+        data = {key: val for key, val in value.items() if key != "kind"}
+        if kind == "question":
+            self.bus.emit("ask.requested", request_id=request_id, **data)
+        else:
+            self.bus.emit("approval.requested", request_id=request_id, **data)
+
+    def _on_ai_message(self, node: str, message: AIMessage) -> None:
+        usage = getattr(message, "usage_metadata", None)
+        if usage:
+            for key in self.usage:
+                self.usage[key] += int(usage.get(key, 0) or 0)
+
+        calls = [
+            {
+                "call_id": call.get("id"),
+                "name": call.get("name"),
+                "args": call.get("args", {}),
+            }
+            for call in (message.tool_calls or [])
+        ]
+        text = str(message.content or "")
+        self.bus.emit(
+            "msg.completed",
+            node=node,
+            text=text,
+            tool_calls=calls,
+            usage=dict(usage) if usage else None,
+        )
+        for call in calls:
+            self.bus.emit("tool.call", **call)
+
+        # 没有工具调用 = 这一轮的终答
+        if text and not calls:
+            self.final_text = text
+
+    def _on_tool_message(self, message: ToolMessage) -> None:
+        artifact = getattr(message, "artifact", None) or {}
+        if not isinstance(artifact, dict):
+            artifact = {}
+
+        output = str(message.content or "")
+        self.bus.emit(
+            "tool.result",
+            call_id=getattr(message, "tool_call_id", None),
+            name=getattr(message, "name", None),
+            ok=bool(artifact.get("ok", not output.startswith("ERROR:"))),
+            output=output,
+            duration_ms=artifact.get("duration_ms"),
+        )
+
+        # 写/改文件才产出 artifact 事件，给 UI 的 diff 视图用
+        diff = artifact.get("diff")
+        if diff:
+            self.bus.emit(
+                "artifact.created",
+                path=artifact.get("path"),
+                kind=artifact.get("kind", "file"),
+                diff=diff,
+            )

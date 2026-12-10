@@ -1,16 +1,11 @@
-"""可观测：把每一次 LLM 往返、每一次工具调用落成 JSONL。
+"""序列化辅助：把 LangChain 对象转成能进日志/事件的普通结构。
 
-设计意图（M0）：不依赖任何框架的 trace 功能，日志是纯本地的。
-理由有二：
-1. 排查 LLM 程序最需要的就是**完整 prompt + 完整响应 + 完整异常**，JSONL 够用且能 grep。
-2. 外部 trace 服务（LangSmith）是外挂，随时可开关；本地日志是底线。
-
-文件：data/logs/<run_id>.jsonl，一行一个事件。
+事件流本身在 ``server/events.py``，这里只留「怎么安全地 dump 一条消息」。
+抽出来是因为图和工具都会用到，而且日志绝不能因为序列化失败就炸掉整条流。
 """
 
 from __future__ import annotations
 
-import json
 import os
 import uuid
 from datetime import datetime, timezone
@@ -19,7 +14,7 @@ from typing import Any
 
 
 def new_run_id() -> str:
-    """短、可读、可排序的 run id。"""
+    """短、可读、可排序的 run id。它同时用作 LangGraph 的 ``thread_id``。"""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     return f"{stamp}-{uuid.uuid4().hex[:6]}"
 
@@ -38,41 +33,17 @@ def dump_messages(messages: list[Any]) -> list[dict]:
     return [dump_message(m) for m in messages]
 
 
-class RunLogger:
-    """一个 run 一个 JSONL 文件。"""
-
-    def __init__(self, run_id: str, log_dir: str | Path = "data/logs") -> None:
-        self.run_id = run_id
-        self.dir = Path(log_dir)
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self.path = self.dir / f"{run_id}.jsonl"
-        self._fh = open(self.path, "a", encoding="utf-8")
-
-    def log(self, event: str, **data: Any) -> None:
-        record = {
-            "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-            "run_id": self.run_id,
-            "event": event,
-            **data,
-        }
-        self._fh.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
-        self._fh.flush()
-
-    def close(self) -> None:
-        try:
-            self._fh.close()
-        except Exception:  # noqa: BLE001
-            pass
-
-
 class NullLogger:
-    """测试与库使用者用的空实现。"""
+    """测试与库使用者用的空实现：接口和 ``EventBus`` 一致（``.log``）。"""
 
     run_id = "-"
     path = Path(os.devnull)
     invoked = 0
 
     def log(self, event: str, **data: Any) -> None:
+        self.invoked += 1
+
+    def emit(self, event: str, **data: Any) -> None:
         self.invoked += 1
 
     def close(self) -> None:

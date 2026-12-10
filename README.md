@@ -1,8 +1,9 @@
 # agent-system
 
-用 LangGraph 从零搭的 agent，CLI + Web（Web 在 M1 加入）。设计见 [DESIGN.md](DESIGN.md)。
+用 LangGraph 从零搭的 agent，CLI + Web（Web 在 M1 之后加入）。设计见 [DESIGN.md](DESIGN.md)。
 
-**当前进度：M0** — 手写 StateGraph 的 ReAct 循环 + 文件/Shell 工具 + CLI + JSONL 日志。
+**当前进度：M2** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
+持久化：进程被杀也能接着跑）之上，加了**人机暂停**：危险操作审批 + agent 主动反问。
 
 ---
 
@@ -29,6 +30,45 @@ notepad .env        # 填 LLM_API_KEY（DeepSeek / OpenAI / 任意 OpenAI 兼容
 
 跑完看日志：`data/logs/<run_id>.jsonl`，里面是每一次完整的 prompt 和响应。
 
+## 进程被杀掉也能接着跑（M1）
+
+每次 run 的图状态都按 `thread_id`（就是 `run_id`）落进 `data/agent.db`。
+Ctrl-C、崩溃、关机都不会丢进度：
+
+```powershell
+# 跑到一半被打断了，run_id 在启动时就打印过
+.\.venv\Scripts\agent.exe resume <run_id>
+
+# 想多给点预算再继续
+.\.venv\Scripts\agent.exe resume <run_id> --max-steps 60
+```
+
+恢复时只给 `run_id` 就够：workspace、预算、历史消息全在快照里。
+事件日志是**追加**的，`seq` 接着往下编，`run.resumed` 会标出恢复点和下一步节点
+（SSE 的 `Last-Event-ID` 靠这个续传）。
+
+## 危险操作会停下来等你（M2）
+
+`run_command` 能跑任意命令，等于无约束的执行权。所以命中危险模式的调用**不会直接执行**，
+而是 `interrupt()` 挂起、把状态落进 checkpoint，等人点头：
+
+| 模式 | 例子 |
+|---|---|
+| 安装依赖 | `pip install`、`uv add`、`npm install` |
+| 删除 | `rm -rf`、`Remove-Item -Recurse`、`del /s` |
+| 改写远端 / 丢改动 | `git push`、`git reset --hard` |
+| 访问网络 | `curl`、`wget`、`ssh`、`scp` |
+| 电源状态 | `shutdown`、`Reboot` |
+
+```powershell
+agent resume <run_id> --approve        # 批准并执行
+agent resume <run_id> --deny           # 拒绝，agent 会换个办法
+agent resume <run_id> --answer "..."   # 回答 agent 用 ask_user 提的问题
+```
+
+拒绝时命令**不执行**，而是回一条 `ERROR: 用户拒绝...` 给模型让它重规划。
+拿不准的回答（空、乱码、`None`）一律按**拒绝**处理——安全默认。
+
 ## 测试（不需要 API key）
 
 ```powershell
@@ -46,26 +86,43 @@ server/graph/state.py    AgentState：messages 用 add_messages，其他字段�
 server/graph/nodes.py    agent 节点（调模型 + 记日志 + 预算）
 server/graph/routes.py   条件边：有 tool_calls → tools，否则 → END
 server/graph/build.py    唯一知道"图长什么样"的地方
+server/graph/policy.py   审批策略：哪些命令必须先问人
+server/tools/base.py     路径沙箱 / 输出裁剪 / unified diff
 server/tools/fs.py       list / read / write / edit，全部经过路径沙箱
 server/tools/shell.py    run_command，强制超时 + 输出截断
-server/obs.py            JSONL 日志
-cli/main.py              M0 唯一交互面
+server/tools/ask.py      ask_user：在工具里 interrupt()，停下来等人回答
+server/events.py         领域事件协议：Event(seq) + EventBus + JSONL sink
+server/stream/translate.py  LangGraph 流 → 领域事件（唯一 import 框架流形状的地方）
+server/obs.py            消息序列化 + NullLogger
+server/store/checkpoints.py  AsyncSqliteSaver 开关 + 从快照读 workspace
+cli/render.py            事件 → 终端渲染（不认识 LangGraph）
+cli/main.py              M0/M1 交互面（run / resume）
 ```
+
+**事件流是 M0 就已经拆开的**：CLI 只消费 `Event`，`astream` 的返回值整段丢给
+`translate.py`。所以 Web 接进来时不用再写一遍流解析。每个事件带单调递增的 `seq`，
+SSE 的 `Last-Event-ID` 断线补发需要它。写/改文件会额外产出 `artifact.created`
+事件，里面是 unified diff——UI 的 DiffView 直接渲染它。
 
 **关键约束**：`cli/` 和 `server/` 都不 import LangGraph 之外的编排框架；
 将来接入 Web 时，`server/graph` 与 `server/tools` 原样复用。
 
 ---
 
-## M0 的学习点（对照代码看）
+## 学习点（对照代码看）
 
-| 概念 | 在哪 |
-|---|---|
-| State + reducer | `graph/state.py` 的 `Annotated[..., add_messages]` |
-| 节点 | `graph/nodes.py` 的 `call_model` |
-| 条件边 | `graph/routes.py` 的 `route_after_agent` |
-| 图的装配与编译 | `graph/build.py` |
-| checkpointer 的接缝 | `build.py` 的 `checkpointer` 参数（M0 用 MemorySaver） |
+| 概念 | 阶段 | 在哪 |
+|---|---|---|
+| State + reducer | M0 | `graph/state.py` 的 `Annotated[..., add_messages]` |
+| 节点 | M0 | `graph/nodes.py` 的 `call_model` |
+| 条件边 | M0 | `graph/routes.py` 的 `route_after_agent` |
+| 图的装配与编译 | M0 | `graph/build.py` |
+| checkpointer | M1 | `store/checkpoints.py`（`AsyncSqliteSaver`）+ `cli/main.py` 的 `_resume` |
+| `thread_id` = `run_id` | M1 | `store/checkpoints.py` 的 `thread_config` |
+| 中断后恢复 | M1 | `graph.astream(None, config)` —— 传 `None` 才是"接着跑"，不是从头 |
+| `interrupt()` 挂起 | M2 | `nodes.py` 的 `make_human_gate`、`tools/ask.py` 的 `ask_user` |
+| `Command(resume=...)` | M2 | `cli/main.py` 的 `_resume`：挂了才用 Command，否则仍传 `None` |
+| 条件边分叉到 gate | M2 | `routes.py` 的 `route_after_agent` / `route_after_gate` |
 
 **刻意没做**：没用 `create_agent` / `create_react_agent`。高层封装会把循环藏起来，
 M2 学完 `interrupt()` 之后再回头看它们。

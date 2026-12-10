@@ -1,6 +1,13 @@
-"""CLI：M0 的唯一交互面。
+"""CLI：M0/M1 的唯一交互面。
 
-它直接调图（不走 HTTP），和将来的 Web 共用同一套 graph + tools + logger。
+它直接调图（不走 HTTP），和将来的 Web 共用同一套 graph + tools + 事件流。
+
+两条纪律：
+
+1. **CLI 不认识 LangGraph**：``astream`` 的返回值直接丢给
+   ``server/stream/translate.py``，这里只消费 ``Event``。
+2. **``run_id`` 就是 ``thread_id``**：同一个 id 既标识一次 run，也标识它的
+   checkpoint 线。所以 ``agent resume <run_id>`` 不需要任何额外映射。
 """
 
 from __future__ import annotations
@@ -9,18 +16,20 @@ import asyncio
 import os
 import sys
 from pathlib import Path
-from typing import Any
 
 import typer
 from dotenv import load_dotenv
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.types import Command
 from rich.console import Console
 from rich.panel import Panel
 
+from cli.render import ConsoleSink
+from server.events import EventBus, JsonlEventSink
 from server.graph.build import build_agent
 from server.graph.state import initial_state
-from server.obs import RunLogger, new_run_id
+from server.obs import new_run_id
+from server.store.checkpoints import DEFAULT_DB, open_checkpointer, read_state, thread_config
+from server.stream.translate import Translator
 from server.tools import build_default_tools
 
 # Windows 控制台默认是 GBK，中文会变乱码。强制 UTF-8 输出。
@@ -36,11 +45,16 @@ load_dotenv()
 app = typer.Typer(add_completion=False, help="LangGraph agent system (M0)")
 console = Console()
 
+LOG_DIR = Path("data/logs")
+
+#: `_resume` 用它区分「没给决定」和「决定就是 None」
+_UNSET = object()
+
 
 # --------------------------------------------------------------------------- #
-# 模型
+# 模型与配置
 # --------------------------------------------------------------------------- #
-def make_model(override: str | None = None) -> Any:
+def make_model(override: str | None = None):
     """按环境变量构造一个 OpenAI 兼容的聊天模型。"""
     api_key = os.getenv("LLM_API_KEY")
     if not api_key:
@@ -66,35 +80,120 @@ def make_model(override: str | None = None) -> Any:
     )
 
 
+def _env_int(name: str, default: int) -> int:
+    """读一个整数环境变量，坏值退回默认（不要因为手滑写错就开始不了）。"""
+    raw = os.getenv(name)
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _build_tools(workspace: Path):
+    return build_default_tools(
+        str(workspace), shell_timeout=_env_int("SHELL_TIMEOUT", 120)
+    )
+
+
+def _existing_event_count(run_id: str) -> int:
+    """恢复时接上原来的 ``seq``：SSE 的 Last-Event-ID 不能因为重连而断号。"""
+    path = LOG_DIR / f"{run_id}.jsonl"
+    if not path.exists():
+        return 0
+    with path.open(encoding="utf-8") as fh:
+        return sum(1 for _ in fh)
+
+
+def _bus_for(run_id: str, stream: bool) -> tuple[EventBus, JsonlEventSink]:
+    sink = JsonlEventSink(LOG_DIR / f"{run_id}.jsonl")
+    bus = EventBus(run_id, [sink], start_seq=_existing_event_count(run_id))
+    bus.add_sink(ConsoleSink(console, stream=stream))
+    return bus, sink
+
+
+def _pending_request(snapshot) -> dict | None:
+    """这个 run 是不是在等人？是就返回打断时的 payload。"""
+    for task in getattr(snapshot, "tasks", ()) or ():
+        for item in getattr(task, "interrupts", ()) or ():
+            value = getattr(item, "value", None)
+            return value if isinstance(value, dict) else {"kind": "question", "question": str(value)}
+    return None
+
+
+def _is_question(pending: dict) -> bool:
+    return pending.get("kind") == "question"
+
+
+def _describe(pending: dict) -> str:
+    """把挂起的原因写成一段人能读的文字。"""
+    if _is_question(pending):
+        return f"agent 在问你：{pending.get('question')}"
+    lines = [f"原因：{pending.get('reason') or '需要确认'}"]
+    for call in pending.get("calls") or []:
+        lines.append(f"· {call.get('name')}({call.get('args')})")
+    return "\n".join(lines)
+
+
 # --------------------------------------------------------------------------- #
-# 渲染
+# 执行与汇报
 # --------------------------------------------------------------------------- #
-def _preview(value: Any, limit: int = 160) -> str:
-    text = str(value).replace("\n", " ⏎ ")
-    return text if len(text) <= limit else text[:limit] + "…"
+async def _drive(graph, inputs, config, translator: Translator, bus: EventBus) -> None:
+    """跑图：CLI 和 resume 共用这一段。``inputs=None`` 表示从 checkpoint 继续。"""
+    try:
+        async for mode, payload in graph.astream(
+            inputs, config=config, stream_mode=["messages", "updates"]
+        ):
+            translator.feed(mode, payload)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]已中断。状态已存进 checkpoint，可用 resume 继续。[/yellow]")
+        bus.emit("run.failed", reason="interrupted")
+        raise typer.Exit(code=130)
+    except Exception as exc:  # noqa: BLE001 - 记下来再抛，日志是排查的唯一线索
+        bus.emit("run.failed", error=f"{type(exc).__name__}: {exc}")
+        console.print(
+            Panel(
+                f"{type(exc).__name__}: {exc}\n\n状态已存进 checkpoint，可用 resume 继续。",
+                title="[red]运行失败",
+                border_style="red",
+            )
+        )
+        raise
+    finally:
+        bus.emit("run.finished", usage=translator.usage)
 
 
-def _render_update(node: str, update: dict) -> None:
-    messages = update.get("messages") or []
-    for message in messages:
-        if isinstance(message, AIMessage) and message.tool_calls:
-            for call in message.tool_calls:
-                console.print(
-                    f"[cyan]⚙ {call['name']}[/cyan]"
-                    f" [dim]{_preview(call.get('args', {}), 200)}[/dim]"
-                )
-        elif message.type == "tool":
-            ok = not str(message.content).startswith("ERROR:")
-            mark = "[green]✓[/green]" if ok else "[red]✗[/red]"
-            console.print(f"  {mark} [dim]{_preview(message.content)}[/dim]")
+def _report(translator: Translator, sink: JsonlEventSink) -> None:
+    console.print()
+    if translator.final_text:
+        console.print(Panel(translator.final_text, title="结论", border_style="green"))
+    usage = translator.usage
+    console.print(
+        f"[dim]tokens: in={usage['input_tokens']} out={usage['output_tokens']} "
+        f"total={usage['total_tokens']}  日志: {sink.path}[/dim]"
+    )
 
 
-def _usage_of(update: dict) -> dict:
-    for message in update.get("messages") or []:
-        usage = getattr(message, "usage_metadata", None)
-        if usage:
-            return dict(usage)
-    return {}
+def _print_pending(run_id: str, pending: dict) -> None:
+    """挂起时告诉用户下一条命令怎么敲——否则状态存着也没人知道怎么接。"""
+    if _is_question(pending):
+        console.print(
+            Panel(
+                f'回答：agent resume {run_id} --answer "..."',
+                title="[yellow]⏸ 等你的回答",
+                border_style="yellow",
+            )
+        )
+    else:
+        console.print(
+            Panel(
+                f"批准：agent resume {run_id} --approve\n"
+                f"拒绝：agent resume {run_id} --deny",
+                title="[yellow]⏸ 等你审批",
+                border_style="yellow",
+            )
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -104,86 +203,190 @@ async def _run(
     task: str,
     workspace: Path,
     max_steps: int,
-    model: Any,
+    model,
     *,
     stream: bool = True,
+    max_tokens: int = 0,
+    db_path: str | Path | None = None,
 ) -> dict:
     run_id = new_run_id()
-    logger = RunLogger(run_id)
-    tools = build_default_tools(str(workspace), shell_timeout=int(os.getenv("SHELL_TIMEOUT", "120")))
-    graph = build_agent(model=model, tools=tools, checkpointer=MemorySaver(), logger=logger)
+    bus, sink = _bus_for(run_id, stream)
+    translator = Translator(bus)
 
     config = {
         "configurable": {"thread_id": run_id},
         "recursion_limit": max_steps * 2 + 4,
     }
-    inputs = initial_state(workspace=str(workspace), max_steps=max_steps)
-    inputs["messages"] = [HumanMessage(content=task)]
-
-    logger.log("run.started", task=task, workspace=str(workspace),
-               model=getattr(model, "model_name", "?"), max_steps=max_steps)
+    inputs = initial_state(
+        workspace=str(workspace), max_steps=max_steps, max_tokens=max_tokens, task=task
+    )
 
     console.print(f"[dim]run_id={run_id}  workspace={workspace}[/dim]\n")
     console.print(Panel(task, title="任务", border_style="blue"))
-
-    usage_total: dict[str, int] = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
-    final_text = ""
-    printed_delta = False
+    bus.emit(
+        "run.started",
+        task=task,
+        workspace=str(workspace),
+        model=getattr(model, "model_name", "?"),
+        max_steps=max_steps,
+        max_tokens=max_tokens,
+    )
 
     try:
-        async for mode, payload in graph.astream(
-            inputs, config=config, stream_mode=["messages", "updates"]
-        ):
-            if mode == "messages":
-                chunk, _meta = payload
-                # messages 流里不只有 AI token，ToolMessage 也会混进来；
-                # 工具输出由 updates 分支渲染，这里只打模型增量。
-                if not isinstance(chunk, AIMessageChunk):
-                    continue
-                text = chunk.content
-                if stream and isinstance(text, str) and text:
-                    console.print(text, end="", highlight=False, markup=False)
-                    printed_delta = True
-                continue
-
-            # mode == "updates"
-            if printed_delta:
-                console.print()
-                printed_delta = False
-            for node, update in (payload or {}).items():
-                if not isinstance(update, dict):
-                    continue
-                if node == "agent":
-                    usage = _usage_of(update)
-                    for key in usage_total:
-                        usage_total[key] += int(usage.get(key, 0) or 0)
-                _render_update(node, update)
-                for message in update.get("messages") or []:
-                    if isinstance(message, AIMessage) and not message.tool_calls:
-                        final_text = str(message.content or "")
-    except KeyboardInterrupt:
-        console.print("\n[yellow]已中断[/yellow]")
-        logger.log("run.interrupted")
-        raise typer.Exit(code=130)
+        async with open_checkpointer(db_path or DEFAULT_DB) as saver:
+            graph = build_agent(
+                model=model, tools=_build_tools(workspace), checkpointer=saver, logger=bus
+            )
+            await _drive(graph, inputs, config, translator, bus)
+            pending = _pending_request(await graph.aget_state(config))
     finally:
-        logger.log("run.finished", usage=usage_total)
-        logger.close()
+        sink.close()
 
-    console.print()
-    if final_text:
-        console.print(Panel(final_text, title="结论", border_style="green"))
-    console.print(
-        f"[dim]tokens: in={usage_total['input_tokens']} out={usage_total['output_tokens']}"
-        f" total={usage_total['total_tokens']}  日志: {logger.path}[/dim]"
-    )
-    return {"run_id": run_id, "final": final_text, "usage": usage_total, "log": str(logger.path)}
+    _report(translator, sink)
+    if pending is not None:
+        _print_pending(run_id, pending)
+    return {
+        "run_id": run_id,
+        "final": translator.final_text,
+        "usage": translator.usage,
+        "log": str(sink.path),
+        "pending": pending,
+    }
 
 
+async def _resume(
+    run_id: str,
+    *,
+    model=None,
+    stream: bool = True,
+    max_steps: int | None = None,
+    max_tokens: int | None = None,
+    db_path: str | Path | None = None,
+    decision: object = _UNSET,
+) -> dict:
+    """从 checkpoint 继续一个没跑完的 run。
+
+    只给 ``run_id`` 就够：workspace / budget / 历史消息全在快照里。
+    ``decision`` 只在 run **停在审批/反问**时有用，会作为 ``Command(resume=...)``
+    喂回被打断的那个节点。
+    """
+    sink: JsonlEventSink | None = None
+    translator: Translator | None = None
+    pending: dict | None = None
+
+    try:
+        async with open_checkpointer(db_path or DEFAULT_DB) as saver:
+            values = await read_state(saver, run_id)
+            workspace = (values or {}).get("workspace")
+            if not workspace:
+                console.print(
+                    Panel(
+                        f"在 {db_path or DEFAULT_DB} 里找不到 run {run_id} 的状态。\n"
+                        "检查 run_id 是否写错，或这个 run 是不是在别的机器/目录跑的。",
+                        title="[red]无法恢复",
+                        border_style="red",
+                    )
+                )
+                raise typer.Exit(code=2)
+
+            ws = Path(workspace)
+            bus, sink = _bus_for(run_id, stream)
+            translator = Translator(bus)
+            graph = build_agent(
+                model=model or make_model(),
+                tools=_build_tools(ws),
+                checkpointer=saver,
+                logger=bus,
+            )
+            config = thread_config(run_id)
+            snapshot = await graph.aget_state(config)
+            pending = _pending_request(snapshot)
+
+            if not snapshot.next and pending is None:
+                console.print(
+                    f"[yellow]run {run_id} 已经跑完了，没有可恢复的步骤。[/yellow]"
+                )
+                return {
+                    "run_id": run_id,
+                    "final": "",
+                    "usage": translator.usage,
+                    "log": str(sink.path),
+                    "resumed": False,
+                    "pending": None,
+                }
+
+            # 在等人，而且这次没带决定：只报告，不动状态（退出码 3 = 仍在等待）
+            if pending is not None and decision is _UNSET:
+                console.print(
+                    Panel(_describe(pending), title="[yellow]⏸ 这个 run 在等人", border_style="yellow")
+                )
+                _print_pending(run_id, pending)
+                raise typer.Exit(code=3)
+
+            if pending is None and decision is not _UNSET:
+                console.print(
+                    "[yellow]没有等待中的审批/提问，忽略这次决定，直接继续。[/yellow]"
+                )
+
+            budget = dict(snapshot.values.get("budget") or {})
+            changed = False
+            # 用户可能想「接着跑，而且这次多给点预算」
+            if max_steps is not None and max_steps > int(budget.get("max_steps") or 0):
+                budget["max_steps"] = max_steps
+                changed = True
+            if max_tokens is not None:
+                budget["max_tokens"] = max_tokens
+                changed = True
+            if changed:
+                await graph.aupdate_state(config, {"budget": budget})
+
+            config["recursion_limit"] = int(budget.get("max_steps") or 30) * 2 + 4
+            console.print(
+                f"[dim]resume run_id={run_id}  workspace={ws}  "
+                f"下一步={list(snapshot.next)}[/dim]\n"
+            )
+            bus.emit(
+                "run.resumed",
+                workspace=str(ws),
+                next=list(snapshot.next),
+                budget=budget,
+                decision=None if decision is _UNSET else decision,
+            )
+            # 只有「在等人」时决定才是 Command(resume=...)，否则就是普通续跑
+            resume_input = (
+                Command(resume=decision)
+                if (pending is not None and decision is not _UNSET)
+                else None
+            )
+            await _drive(graph, resume_input, config, translator, bus)
+            pending = _pending_request(await graph.aget_state(config))
+    finally:
+        if sink is not None:
+            sink.close()
+
+    assert translator is not None and sink is not None
+    _report(translator, sink)
+    if pending is not None:
+        _print_pending(run_id, pending)
+    return {
+        "run_id": run_id,
+        "final": translator.final_text,
+        "usage": translator.usage,
+        "log": str(sink.path),
+        "resumed": True,
+        "pending": pending,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# 命令
+# --------------------------------------------------------------------------- #
 @app.command()
 def run(
     task: str = typer.Argument(..., help="要 agent 完成的任务"),
     workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w", help="工作目录"),
-    max_steps: int = typer.Option(30, "--max-steps", "-m", help="模型调用轮数上限"),
+    max_steps: int | None = typer.Option(None, "--max-steps", "-m", help="模型调用轮数上限"),
+    max_tokens: int | None = typer.Option(None, "--max-tokens", help="token 预算上限"),
     model: str | None = typer.Option(None, "--model", help="覆盖 LLM_MODEL"),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="不打印流式 token"),
 ) -> None:
@@ -192,11 +395,63 @@ def run(
     if not ws.exists():
         console.print(f"[red]工作目录不存在：{ws}[/red]")
         raise typer.Exit(code=2)
-    asyncio.run(_run(task, ws, max_steps, make_model(model), stream=not quiet))
+
+    steps = max_steps if max_steps is not None else _env_int("MAX_STEPS", 30)
+    tokens = max_tokens if max_tokens is not None else _env_int("RUN_TOKEN_BUDGET", 0)
+    asyncio.run(
+        _run(task, ws, steps, make_model(model), stream=not quiet, max_tokens=tokens)
+    )
 
 
 @app.command()
-def doctor() -> None:
+def resume(
+    run_id: str = typer.Argument(..., help="要恢复的 run id（run 启动时打印过）"),
+    approve: bool = typer.Option(False, "--approve", help="批准挂起的危险操作"),
+    deny: bool = typer.Option(False, "--deny", help="拒绝挂起的危险操作"),
+    answer: str | None = typer.Option(None, "--answer", help="回答 agent 的反问"),
+    max_steps: int | None = typer.Option(None, "--max-steps", "-m", help="抬高步数上限"),
+    max_tokens: int | None = typer.Option(None, "--max-tokens", help="改写 token 预算"),
+    model: str | None = typer.Option(None, "--model", help="覆盖 LLM_MODEL"),
+    quiet: bool = typer.Option(False, "--quiet", "-q", help="不打印流式 token"),
+) -> None:
+    """继续一个没跑完的 run：进程被杀、等待审批、等待回答，都从这里接。"""
+    given = [
+        name
+        for name, used in (
+            ("--approve", approve),
+            ("--deny", deny),
+            ("--answer", answer is not None),
+        )
+        if used
+    ]
+    if len(given) > 1:
+        console.print(f"[red]只能给一个：{' / '.join(given)}[/red]")
+        raise typer.Exit(code=2)
+
+    decision: object = _UNSET
+    if approve:
+        decision = {"type": "approve"}
+    elif deny:
+        decision = {"type": "deny"}
+    elif answer is not None:
+        decision = answer
+
+    asyncio.run(
+        _resume(
+            run_id,
+            model=make_model(model),
+            stream=not quiet,
+            max_steps=max_steps,
+            max_tokens=max_tokens,
+            decision=decision,
+        )
+    )
+
+
+@app.command()
+def doctor(
+    ping: bool = typer.Option(False, "--ping", help="真的发一个小请求验证端点连通"),
+) -> None:
     """检查环境配置是否齐备。"""
     load_dotenv(override=True)
     rows = [
@@ -211,12 +466,29 @@ def doctor() -> None:
 
         rows.append(("langgraph", version("langgraph")))
         rows.append(("langchain-core", version("langchain-core")))
+        rows.append(("checkpoint-db", str(DEFAULT_DB.resolve())))
     except Exception as exc:  # noqa: BLE001
         rows.append(("langgraph", f"[red]导入失败: {exc}[/red]"))
 
     console.print(Panel("\n".join(f"{k:<18}{v}" for k, v in rows), title="环境"))
     if not os.getenv("LLM_API_KEY"):
         raise typer.Exit(code=2)
+
+    if ping:
+        # 变量在 ≠ 通得了：Cloudflare 会按 User-Agent 拦裸 HTTP 客户端，
+        # 端点也可能换了路径。发一个最小请求，把这类问题在开工前暴露出来。
+        try:
+            reply = make_model().invoke("只回复两个字：pong")
+            console.print(f"[green]端点连通 ✓[/green] 模型回复：{reply.content!r}")
+        except Exception as exc:  # noqa: BLE001
+            console.print(
+                Panel(
+                    f"{type(exc).__name__}: {exc}",
+                    title="[red]端点不通",
+                    border_style="red",
+                )
+            )
+            raise typer.Exit(code=1) from exc
 
 
 def main() -> None:  # pragma: no cover - 入口

@@ -5,6 +5,9 @@ M0 的边界：
 - 强制超时
 - stdout / stderr 各自截断，避免一次 ``cat`` 把上下文吃光
 - 非零退出码不抛异常：把 exit_code 明确回给模型，它才知道该修
+
+返回 ``(content, artifact)``：``artifact`` 里的 ``exit_code`` / ``duration_ms``
+会被翻译层变成 ``tool.result`` 事件，UI 不必去正则里抠退出码。
 """
 
 from __future__ import annotations
@@ -12,11 +15,12 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from langchain_core.tools import BaseTool, tool
 
-from server.tools.base import truncate
+from server.tools.base import elapsed_ms, fail, truncate
 
 _OUTPUT_LIMIT = 8_000
 
@@ -24,8 +28,8 @@ _OUTPUT_LIMIT = 8_000
 def build_shell_tools(workspace: str, default_timeout: int = 120) -> list[BaseTool]:
     root = Path(workspace).resolve()
 
-    @tool
-    def run_command(command: str, timeout: int = 120) -> str:
+    @tool(response_format="content_and_artifact")
+    def run_command(command: str, timeout: int = 120):
         """在工作区执行一条 shell 命令，返回退出码和输出。
 
         用来跑测试、看目录、执行脚本。不要用它做交互式命令（如 vim、python 交互模式）。
@@ -35,6 +39,7 @@ def build_shell_tools(workspace: str, default_timeout: int = 120) -> list[BaseTo
             command: 要执行的命令，例如 "python -m pytest -q"。
             timeout: 超时秒数，默认 120。
         """
+        start = time.perf_counter()
         limit = max(1, min(int(timeout), int(default_timeout)))
         # 让 agent 的 shell 用「和 agent 自己同一个解释器」：否则 venv 里的
         # pytest / 依赖在子进程中看不见，会得到莫名其妙的 ModuleNotFoundError。
@@ -54,9 +59,14 @@ def build_shell_tools(workspace: str, default_timeout: int = 120) -> list[BaseTo
                 env=env,
             )
         except subprocess.TimeoutExpired:
-            return f"ERROR: 命令超过 {limit}s 未完成，已终止：{command}"
+            return fail(
+                f"ERROR: 命令超过 {limit}s 未完成，已终止：{command}",
+                start,
+                command=command,
+                timed_out=True,
+            )
         except OSError as exc:
-            return f"ERROR: 命令无法执行：{exc}"
+            return fail(f"ERROR: 命令无法执行：{exc}", start, command=command)
 
         parts = [f"exit_code: {proc.returncode}"]
         if proc.stdout.strip():
@@ -65,7 +75,19 @@ def build_shell_tools(workspace: str, default_timeout: int = 120) -> list[BaseTo
             parts.append("--- stderr ---\n" + truncate(proc.stderr.rstrip(), _OUTPUT_LIMIT))
         if not proc.stdout.strip() and not proc.stderr.strip():
             parts.append("(无输出)")
-        return "\n".join(parts)
+
+        content = "\n".join(parts)
+        artifact = {
+            "command": command,
+            "exit_code": proc.returncode,
+            "timed_out": False,
+            "duration_ms": elapsed_ms(start),
+            "ok": proc.returncode == 0,
+        }
+        if proc.returncode == 0:
+            return content, artifact
+        # 失败时 content 不一定是 ERROR: 前缀，但 artifact.ok 已经说明真相
+        return content, artifact
 
     return [run_command]
 

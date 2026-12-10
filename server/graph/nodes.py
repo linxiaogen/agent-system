@@ -13,9 +13,11 @@ M0 只有两个节点：
 # 字符串化的注解会让它误报类型警告。
 from typing import Any, Callable
 
-from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.types import interrupt
 
+from server.graph.policy import approval_reason, decision_status, pending_tool_calls
 from server.graph.state import AgentState
 from server.obs import dump_message, dump_messages
 
@@ -32,7 +34,20 @@ SYSTEM_PROMPT = """你是一个在本地工作区里干活的工程 agent。
 
 失败是正常的：看 exit_code 和 stderr，修，再跑。不要假装成功。"""
 
-_STOP_MESSAGE = "已达到步数上限，停止执行。以下是当前进度，未完成的请继续下一轮。"
+_STOP_STEPS = "已达到步数上限，停止执行。以下是当前进度，未完成的请继续下一轮。"
+_STOP_TOKENS = "已达到 token 预算上限，停止执行。以下是当前进度，未完成的请继续下一轮。"
+
+
+def _stop_reason(budget: dict) -> str | None:
+    """到预算了就返回停止语；否则 None。
+
+    两类预算分开判：步数防死循环，token 防一次跑出天价账单（DESIGN.md §9）。
+    """
+    if budget["steps_used"] >= budget["max_steps"]:
+        return _STOP_STEPS
+    if budget["max_tokens"] and budget["tokens_used"] >= budget["max_tokens"]:
+        return _STOP_TOKENS
+    return None
 
 
 def make_call_model(
@@ -43,13 +58,18 @@ def make_call_model(
 ) -> Callable[..., Any]:
     """返回一个 LangGraph 节点函数（异步）。
 
-    ``logger`` 只依赖 ``.log(event, **data)``，所以测试时可以传 NullLogger。
+    ``logger`` 只依赖 ``.log(event, **data)``，所以测试时可以传 NullLogger，
+    生产时传 ``server.events.EventBus``。
     """
 
     async def call_model(state: AgentState, config: RunnableConfig | None = None) -> dict:
         budget = dict(state["budget"])  # 没有 reducer，必须整份返回
-        if budget["steps_used"] >= budget["max_steps"]:
-            return {"messages": [AIMessage(content=_STOP_MESSAGE)], "budget": budget}
+        budget.setdefault("max_tokens", 0)
+        budget.setdefault("tokens_used", 0)
+
+        reason = _stop_reason(budget)
+        if reason:
+            return {"messages": [AIMessage(content=reason)], "budget": budget}
         budget["steps_used"] += 1
 
         prompt = system_prompt.replace("__WORKSPACE__", state["workspace"])
@@ -61,12 +81,66 @@ def make_call_model(
             messages=dump_messages(messages),
         )
         reply = await model.ainvoke(messages)
+        usage = getattr(reply, "usage_metadata", None) or {}
+        budget["tokens_used"] += int(usage.get("total_tokens", 0) or 0)
         logger.log(
             "llm.response",
             step=budget["steps_used"],
             message=dump_message(reply),
-            usage=getattr(reply, "usage_metadata", None),
+            usage=dict(usage) if usage else None,
         )
         return {"messages": [reply], "budget": budget}
 
     return call_model
+
+
+_REJECT_TEMPLATE = (
+    "ERROR: 用户拒绝了这次调用（{reason}）。不要重试同一条命令，"
+    "换一种不涉及危险操作的做法，或者先用 ask_user 问清需求。"
+)
+
+
+def make_human_gate(*, logger: Any) -> Callable[..., Any]:
+    """M2 的审批节点：``interrupt()`` 在这里把图挂起（DESIGN.md §5）。
+
+    挂起后状态落 checkpoint，进程可以退出；用户 ``agent resume --approve`` 时
+    LangGraph **重新执行这个节点**，``interrupt()`` 这次直接返回用户的决定。
+
+    批准：什么都不写，让条件边放行到 ``tools``。
+    拒绝：给每个调用补一条 ``ToolMessage``，让模型看到「被拒了」而不是在等结果。
+    """
+
+    async def human_gate(state: AgentState, config: RunnableConfig | None = None) -> dict:
+        calls = pending_tool_calls(state)
+        reasons = [reason for reason in (approval_reason(c) for c in calls) if reason]
+        reason = reasons[0] if reasons else "需要人工确认"
+
+        payload = {"kind": "approval", "reason": reason, "calls": calls}
+        decision = interrupt(payload)
+
+        status = decision_status(decision)
+        record = {
+            "kind": "approval",
+            "status": status,
+            "reason": reason,
+            "call_ids": [call["call_id"] for call in calls],
+        }
+        logger.log("approval.resolved", decision=decision, **record)
+        approvals = [*(state.get("approvals") or []), record]
+
+        if status == "approved":
+            return {"approvals": approvals}
+
+        return {
+            "approvals": approvals,
+            "messages": [
+                ToolMessage(
+                    content=_REJECT_TEMPLATE.format(reason=reason),
+                    tool_call_id=call["call_id"],
+                    name=call["name"],
+                )
+                for call in calls
+            ],
+        }
+
+    return human_gate

@@ -12,8 +12,8 @@ from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from server.graph.nodes import SYSTEM_PROMPT, make_call_model
-from server.graph.routes import route_after_agent
+from server.graph.nodes import SYSTEM_PROMPT, make_call_model, make_human_gate
+from server.graph.routes import route_after_agent, route_after_gate
 from server.graph.state import AgentState
 from server.obs import NullLogger
 
@@ -25,6 +25,8 @@ def build_agent(
     system_prompt: str = SYSTEM_PROMPT,
     checkpointer: Any | None = None,
     logger: Any | None = None,
+    interrupt_before: list[str] | None = None,
+    interrupt_after: list[str] | None = None,
 ):
     """装配并编译 agent 图。
 
@@ -33,6 +35,8 @@ def build_agent(
         tools: 工具列表。
         checkpointer: M0 传 None 或在内存里；M1 换 AsyncSqliteSaver。
         logger: 实现 ``.log(event, **data)`` 的对象。
+        interrupt_before / interrupt_after: 静态中断点（节点名）。M1 用它演示
+            「进程被杀后从 checkpoint 继续」，M2 的审批会改用节点里的 ``interrupt()``。
     """
     logger = logger or NullLogger()
 
@@ -44,12 +48,24 @@ def build_agent(
     builder.add_node("agent", make_call_model(model=bound_model, logger=logger,
                                              system_prompt=system_prompt))
     builder.add_node("tools", ToolNode(tools, handle_tool_errors=True))
+    # M2：危险调用先过这道闸；interrupt() 在节点里挂起，等人
+    builder.add_node("gate", make_human_gate(logger=logger))
     builder.add_edge(START, "agent")
     builder.add_conditional_edges(
         "agent",
         route_after_agent,
-        {"tools": "tools", END: END},
+        {"tools": "tools", "gate": "gate", END: END},
     )
     builder.add_edge("tools", "agent")
+    # 批准 → 执行工具；拒绝 → 回 agent 换办法（DESIGN.md §5 把 gate 放在 agent 与 tools 之间）
+    builder.add_conditional_edges(
+        "gate",
+        route_after_gate,
+        {"tools": "tools", "agent": "agent"},
+    )
 
-    return builder.compile(checkpointer=checkpointer)
+    return builder.compile(
+        checkpointer=checkpointer,
+        interrupt_before=interrupt_before,
+        interrupt_after=interrupt_after,
+    )

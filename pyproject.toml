@@ -29,6 +29,9 @@ build-backend = "setuptools.build_meta"
 packages = ["cli", "server", "server.graph", "server.tools"]
 
 [tool.pytest.ini_options]
+# 临时目录固定在仓库内（.tmp/ 已 ignore）：Windows 上 Python 进程可能写不了
+# 系统 Temp，tempfile 会回退到 cwd，把 pytest-of-*/ 漏进仓库根。
+addopts = "--basetemp=.tmp/pytest"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]

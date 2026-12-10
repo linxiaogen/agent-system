@@ -10,15 +10,20 @@ from __future__ import annotations
 
 from typing import Annotated, TypedDict
 
-from langchain_core.messages import AnyMessage
+from langchain_core.messages import AnyMessage, HumanMessage
 from langgraph.graph.message import add_messages
 
 
 class Budget(TypedDict):
-    """步数预算。没有 reducer，节点必须返回完整的新 dict。"""
+    """预算。没有 reducer，节点必须返回完整的新 dict。
+
+    ``max_tokens <= 0`` 表示不限制 token（只按步数停）。
+    """
 
     max_steps: int
     steps_used: int
+    max_tokens: int
+    tokens_used: int
 
 
 class AgentState(TypedDict):
@@ -31,12 +36,30 @@ class AgentState(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
     workspace: str
     budget: Budget
+    approvals: list[dict]
+    """审批记录。没有 reducer：gate 节点自己把新记录拼上去（DESIGN.md §5）。"""
 
 
-def initial_state(*, workspace: str, max_steps: int) -> dict:
-    """构造一次 run 的初始状态。"""
+def initial_state(
+    *,
+    workspace: str,
+    max_steps: int,
+    max_tokens: int = 0,
+    task: str | None = None,
+) -> dict:
+    """构造一次 run 的初始状态。
+
+    ``task`` 给了就把用户消息一起放进 ``messages``：让调用方（CLI / 将来的 Web）
+    不必自己 import LangChain 的消息类型。
+    """
     return {
-        "messages": [],
+        "messages": [HumanMessage(content=task)] if task else [],
         "workspace": workspace,
-        "budget": {"max_steps": max_steps, "steps_used": 0},
+        "budget": {
+            "max_steps": max_steps,
+            "steps_used": 0,
+            "max_tokens": max_tokens,
+            "tokens_used": 0,
+        },
+        "approvals": [],
     }
