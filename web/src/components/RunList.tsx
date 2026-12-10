@@ -7,7 +7,7 @@ interface Props {
 }
 
 const dotClass: Record<string, string> = {
-  running: "bg-accent",
+  running: "bg-accent dot-live",
   waiting: "bg-warn",
   finished: "bg-ok",
   failed: "bg-err",
@@ -24,9 +24,12 @@ function formatTime(iso: string | null): string {
 }
 
 export function RunList({ runs, currentRun, onSelect }: Props) {
+  if (runs.length === 0) {
+    return <div className="p-4 text-[12px] text-dim">还没有 run。</div>;
+  }
+
   return (
     <div className="h-full overflow-y-auto">
-      {runs.length === 0 && <div className="p-4 text-[12.5px] text-dim">还没有 run。</div>}
       {runs.map((run) => {
         const active = run.run_id === currentRun;
         return (
@@ -34,23 +37,32 @@ export function RunList({ runs, currentRun, onSelect }: Props) {
             key={run.run_id}
             type="button"
             onClick={() => onSelect(run)}
-            className={`block w-full border-b border-line px-3 py-2 text-left hover:bg-panel2 ${
-              active ? "bg-panel2" : ""
+            className={`relative block w-full border-b border-line-soft px-3.5 py-2.5 text-left transition-colors ${
+              active ? "bg-panel2" : "hover:bg-panel2/50"
             }`}
           >
-            <div className="flex items-center gap-2 text-[11.5px] text-dim">
+            {active && <span className="absolute inset-y-0 left-0 w-[2px] bg-accent" />}
+
+            <div className="flex items-center gap-2 text-[11px] text-dim">
               <span
-                className={`inline-block h-2 w-2 rounded-full ${
-                  dotClass[run.status] ?? "bg-dim"
+                className={`inline-block h-1.5 w-1.5 rounded-full ${
+                  dotClass[run.status] ?? "bg-dim/50"
                 }`}
               />
-              <span>{run.mode}</span>
-              <span>{run.events} 事件</span>
+              <span className="tracking-wide">{run.mode}</span>
+              <span className="text-dim/50">·</span>
+              <span className="tnum">{run.events} 事件</span>
             </div>
-            <div className="mt-0.5 truncate text-[12.5px] text-text">
+
+            <div
+              className={`mt-1 truncate text-[12.5px] ${active ? "text-text" : "text-text/85"}`}
+            >
               {run.task || "（无任务描述）"}
             </div>
-            <div className="mt-0.5 text-[11px] text-dim">{formatTime(run.updated_at)}</div>
+
+            <div className="tnum mt-0.5 text-[10.5px] text-dim/70">
+              {formatTime(run.updated_at)}
+            </div>
           </button>
         );
       })}

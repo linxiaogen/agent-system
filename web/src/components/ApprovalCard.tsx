@@ -13,23 +13,33 @@ export function ApprovalCard({ reason, calls, resolved, onDecide, canAct }: Prop
   const decided = resolved != null;
   const approved = resolved?.decision === "approve";
 
+  const frame = decided
+    ? approved
+      ? "border-ok/30 bg-ok/[0.05]"
+      : "border-err/30 bg-err/[0.05]"
+    : "border-warn/35 bg-warn/[0.06]";
+
   return (
-    <div
-      className={`rounded-lg border bg-panel2 ${
-        decided ? (approved ? "border-ok/40" : "border-err/40") : "border-warn/50"
-      }`}
-    >
-      <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
-        <span className="text-warn">⚠</span>
-        <span className="text-[12.5px] text-warn">需要你批准</span>
-        <span className="text-[12px] text-dim">{reason}</span>
+    <div className={`overflow-hidden rounded-lg border ${frame}`}>
+      <div className="flex items-center gap-2 px-3.5 py-1.5">
+        <span className={decided ? (approved ? "text-ok" : "text-err") : "text-warn"}>
+          {decided ? (approved ? "✓" : "✕") : "⚠"}
+        </span>
+        <span
+          className={`text-[11.5px] font-medium tracking-wide ${
+            decided ? (approved ? "text-ok" : "text-err") : "text-warn"
+          }`}
+        >
+          {decided ? (approved ? "已批准" : "已拒绝") : "需要你批准"}
+        </span>
+        <span className="text-[11.5px] text-dim">{reason}</span>
       </div>
 
-      <div className="space-y-2 px-3 py-2">
+      <div className="space-y-2 border-t border-line/60 px-3.5 py-2.5">
         {calls.map((call, index) => (
           <pre
             key={call.call_id ?? index}
-            className="overflow-auto whitespace-pre-wrap break-all rounded-md bg-bg p-2 font-mono text-[12px] text-text"
+            className="overflow-auto whitespace-pre-wrap break-all rounded-md border border-line-soft bg-bg p-2 font-mono text-[11.5px] text-text"
           >
             {call.name === "run_command"
               ? String((call.args as { command?: string }).command ?? "")
@@ -38,29 +48,25 @@ export function ApprovalCard({ reason, calls, resolved, onDecide, canAct }: Prop
         ))}
 
         <div className="flex items-center gap-2">
-          {decided ? (
-            <span className={approved ? "text-ok" : "text-err"}>
-              {approved ? "✓ 已批准" : "✗ 已拒绝"}
-            </span>
-          ) : canAct ? (
+          {decided ? null : canAct ? (
             <>
               <button
                 type="button"
                 onClick={() => onDecide("approve")}
-                className="rounded-md bg-ok/15 px-3 py-1 text-[12px] text-ok hover:bg-ok/25"
+                className="rounded-md border border-ok/40 bg-ok/15 px-3 py-1 text-[12px] text-ok transition-colors hover:bg-ok/25"
               >
-                批准
+                批准并执行
               </button>
               <button
                 type="button"
                 onClick={() => onDecide("deny")}
-                className="rounded-md bg-err/15 px-3 py-1 text-[12px] text-err hover:bg-err/25"
+                className="rounded-md border border-err/40 px-3 py-1 text-[12px] text-err transition-colors hover:bg-err/10"
               >
                 拒绝
               </button>
             </>
           ) : (
-            <span className="text-[12px] text-dim">登录后可以批准或拒绝</span>
+            <span className="text-[11.5px] text-dim">登录后可以批准或拒绝</span>
           )}
         </div>
       </div>

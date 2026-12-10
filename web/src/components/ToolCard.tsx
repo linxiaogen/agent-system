@@ -33,34 +33,34 @@ export function ToolCard({ name, args, result }: Props) {
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-2 border-b border-line px-3 py-1.5 text-left hover:bg-panel2"
+        className="flex w-full items-center gap-2 px-3.5 py-1.5 text-left transition-colors hover:bg-panel2/60"
       >
-        <span className="text-dim">{open ? "▾" : "▸"}</span>
+        <span className="text-[10px] text-dim/70">{open ? "▾" : "▸"}</span>
         <span className="text-accent">⚙</span>
-        <span className="font-mono text-[12.5px] text-text">{name}</span>
+        <span className="font-mono text-[12px] text-text">{name}</span>
         {result ? (
           <span className={ok ? "text-ok" : "text-err"}>{ok ? "✓" : "✗"}</span>
         ) : (
-          <span className="text-dim">运行中…</span>
+          <span className="text-[11.5px] text-dim">运行中…</span>
         )}
-        <span className="ml-auto flex items-center gap-2 text-[11.5px] text-dim">
+        <span className="tnum ml-auto flex items-center gap-2 text-[11px] text-dim">
           {result && !open && <span>{lines} 行</span>}
           <span>{result?.durationMs != null ? `${Math.round(result.durationMs)}ms` : ""}</span>
         </span>
       </button>
 
       {open && (
-        <div className="px-3 py-2">
-          <pre className="max-h-[160px] overflow-auto whitespace-pre-wrap break-all rounded-md bg-bg p-2 font-mono text-[12px] text-dim">
+        <div className="space-y-2 border-t border-line/60 px-3.5 py-2.5">
+          <pre className="max-h-[160px] overflow-auto whitespace-pre-wrap break-all rounded-md border border-line-soft bg-bg p-2 font-mono text-[11.5px] text-dim">
             {JSON.stringify(args, null, 2)}
           </pre>
 
           {result && (
-            <div className="mt-2">
+            <div>
               {hasDiff ? (
                 <DiffView diff={result.output} />
               ) : (
-                <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap break-words rounded-md bg-bg p-2 font-mono text-[12px] text-text">
+                <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-bg p-2.5 font-mono text-[11.5px] text-text">
                   {result.output}
                 </pre>
               )}

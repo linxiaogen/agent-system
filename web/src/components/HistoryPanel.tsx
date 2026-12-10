@@ -8,6 +8,9 @@ interface Props {
   onClose: () => void;
 }
 
+/** run_id 是位置参数（`agent replay <run_id> --step N`），别写成 --run-id */
+const replayCommand = (runId: string, index: number) => `agent replay ${runId} --step ${index}`;
+
 /** M5 的时间旅行入口：列出快照，并给出可以直接粘贴的 replay 命令。 */
 export function HistoryPanel({ runId, onClose }: Props) {
   const [snapshots, setSnapshots] = useState<Snapshot[] | null>(null);
@@ -32,7 +35,7 @@ export function HistoryPanel({ runId, onClose }: Props) {
   }, [runId]);
 
   const copy = async (index: number) => {
-    const command = `agent replay --run-id ${runId} --step ${index}`;
+    const command = replayCommand(runId, index);
     try {
       await navigator.clipboard.writeText(command);
       setCopied(index);
@@ -86,7 +89,7 @@ export function HistoryPanel({ runId, onClose }: Props) {
                 </button>
               </div>
               <div className="mt-1 font-mono text-[11px] text-dim">
-                agent replay --run-id {runId} --step {snapshot.index}
+                {replayCommand(runId, snapshot.index)}
               </div>
             </div>
           ))}

@@ -16,13 +16,13 @@ export function ArtifactsPane({ artifacts, onClose }: Props) {
 
   return (
     <aside className="flex w-[340px] shrink-0 flex-col border-l border-line">
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-[12px] text-dim">
-        <span>产物</span>
-        <span className="text-text">{artifacts.length}</span>
+      <div className="flex h-10 items-center gap-2 border-b border-line px-3.5 text-[11.5px] text-dim">
+        <span className="tracking-wide">产物</span>
+        <span className="tnum text-text">{artifacts.length}</span>
         <button
           type="button"
           onClick={onClose}
-          className="ml-auto rounded border border-line px-1.5 hover:bg-panel2"
+          className="ml-auto rounded border border-line px-1.5 text-[11px] transition-colors hover:border-dim/40 hover:text-text"
           title="收起"
         >
           ✕
@@ -39,17 +39,17 @@ export function ArtifactsPane({ artifacts, onClose }: Props) {
           const added = artifact.diff.split("\n").filter((line) => line.startsWith("+")).length;
           const removed = artifact.diff.split("\n").filter((line) => line.startsWith("-")).length;
           return (
-            <div key={artifact.id} className="border-b border-line">
+            <div key={artifact.id} className="border-b border-line-soft">
               <button
                 type="button"
                 onClick={() => setOpenPath(open ? null : artifact.path)}
-                className="block w-full px-3 py-2 text-left hover:bg-panel2"
+                className="block w-full px-3.5 py-2 text-left transition-colors hover:bg-panel2/60"
               >
-                <div className="truncate font-mono text-[12px] text-text">{artifact.path}</div>
-                <div className="mt-0.5 flex gap-2 text-[11px]">
+                <div className="truncate font-mono text-[11.5px] text-text">{artifact.path}</div>
+                <div className="tnum mt-0.5 flex gap-2 text-[10.5px]">
                   <span className="text-dim">{artifact.artifactKind}</span>
                   <span className="text-ok">+{added}</span>
-                  <span className="text-err">-{removed}</span>
+                  <span className="text-err">−{removed}</span>
                 </div>
               </button>
               {open && (

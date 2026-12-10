@@ -33,7 +33,7 @@ export function LoginForm({ onLogin }: Props) {
         onChange={(event) => setPassword(event.target.value)}
         placeholder="口令"
         autoComplete="current-password"
-        className="w-[150px] rounded-md border border-line bg-bg px-2 py-1 text-[12px] outline-none focus:border-accent"
+        className="w-[150px] rounded-md border border-line bg-bg px-2.5 py-1 text-[12px] outline-none transition-colors focus:border-accent/60"
       />
       <button
         type="submit"

@@ -12,12 +12,14 @@ export function AskCard({ question, canAct, onAnswer }: Props) {
   const [sent, setSent] = useState(false);
 
   return (
-    <div className="rounded-lg border border-accent/50 bg-panel2">
-      <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
+    <div className="overflow-hidden rounded-lg border border-accent/35 bg-accent/[0.05]">
+      <div className="flex items-center gap-2 px-3.5 py-1.5">
         <span className="text-accent">?</span>
-        <span className="text-[12.5px] text-accent">agent 在等你回答</span>
+        <span className="text-[11.5px] font-medium tracking-wide text-accent">
+          agent 在等你回答
+        </span>
       </div>
-      <div className="space-y-2 px-3 py-2">
+      <div className="space-y-2.5 border-t border-line/60 px-3.5 py-2.5">
         <div className="text-[13px]">{question}</div>
         {sent ? (
           <span className="text-[12px] text-ok">✓ 已提交</span>
@@ -35,17 +37,17 @@ export function AskCard({ question, canAct, onAnswer }: Props) {
               value={text}
               onChange={(event) => setText(event.target.value)}
               placeholder="回答…"
-              className="flex-1 rounded-md border border-line bg-bg px-2 py-1 text-[12.5px] outline-none focus:border-accent"
+              className="flex-1 rounded-md border border-line bg-bg px-2.5 py-1.5 text-[12.5px] outline-none transition-colors focus:border-accent/60"
             />
             <button
               type="submit"
-              className="rounded-md bg-accent/20 px-3 py-1 text-[12px] text-accent hover:bg-accent/30"
+              className="rounded-md border border-accent/40 bg-accent/15 px-3 py-1 text-[12px] text-accent transition-colors hover:bg-accent/25"
             >
               提交
             </button>
           </form>
         ) : (
-          <span className="text-[12px] text-dim">登录后可以回答</span>
+          <span className="text-[11.5px] text-dim">登录后可以回答</span>
         )}
       </div>
     </div>

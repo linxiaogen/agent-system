@@ -1,15 +1,19 @@
 @import "tailwindcss";
 
-/* 调色板沿用原来那套深色，只是换成 Tailwind 的 --color-* 变量，
-   这样 bg-panel / text-dim / border-line 这些工具类能直接用 */
+/* ---------------------------------------------------------------------------
+   视觉系统
+   深色底 + 一个极淡的顶部辉光；强调色只用在「正在发生的事」上，
+   其余全靠层级（panel / panel2 / line）拉开，避免满屏彩色。
+--------------------------------------------------------------------------- */
 @theme {
-  --color-bg: #0b0e12;
-  --color-panel: #11161d;
-  --color-panel2: #161d26;
-  --color-line: #222c38;
-  --color-text: #d7dee8;
-  --color-dim: #7d8b9c;
-  --color-accent: #4f9cf9;
+  --color-bg: #0a0d12;
+  --color-panel: #10151c;
+  --color-panel2: #151c25;
+  --color-line: #1f2a36;
+  --color-line-soft: #172029;
+  --color-text: #dbe3ec;
+  --color-dim: #7b8898;
+  --color-accent: #5aa2ff;
   --color-ok: #3fb950;
   --color-warn: #d29922;
   --color-err: #f85149;
@@ -23,64 +27,163 @@ body,
 
 body {
   margin: 0;
-  background: var(--color-bg);
+  background:
+    radial-gradient(1100px 520px at 50% -8%, #121b26 0%, transparent 62%),
+    var(--color-bg);
   color: var(--color-text);
   font:
-    13px/1.55 -apple-system,
+    13px/1.6 -apple-system,
     "Segoe UI",
     "Microsoft YaHei",
     sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-/* 滚动条细一点，别抢戏 */
+::selection {
+  background: rgb(90 162 255 / 0.3);
+}
+
 * {
   scrollbar-width: thin;
-  scrollbar-color: #2b3644 transparent;
+  scrollbar-color: #26313d transparent;
 }
 
-/* Markdown 渲染出来的块，统一在这里定样式，组件里就不用重复写类名 */
-.md h3 {
-  margin: 10px 0 4px;
+:focus-visible {
+  outline: 2px solid rgb(90 162 255 / 0.55);
+  outline-offset: 1px;
+}
+
+/* 数字用等宽，状态栏切换时不跳字 */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 进场：只对新挂载的块生效（React 按 block.id 复用节点） */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes live-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(90 162 255 / 0.55);
+    opacity: 1;
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgb(90 162 255 / 0);
+    opacity: 0.75;
+  }
+}
+
+.block-enter {
+  animation: rise 0.26s ease-out both;
+}
+
+.dot-live {
+  animation: live-pulse 1.8s ease-in-out infinite;
+}
+
+/* 正在流式输出的光标 */
+.caret::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 13px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--color-accent);
+  opacity: 0.85;
+  animation: blink 1s steps(2, start) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .block-enter,
+  .dot-live,
+  .caret::after {
+    animation: none;
+  }
+}
+
+/* ------------------------------- Markdown -------------------------------- */
+.md {
   font-size: 13px;
+  line-height: 1.65;
+}
+.md h3 {
+  margin: 12px 0 5px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: #e8eef7;
+  letter-spacing: 0.01em;
+  color: #eaf0f7;
+}
+.md h3:first-child {
+  margin-top: 0;
 }
 .md p {
-  margin: 4px 0;
+  margin: 5px 0;
   white-space: pre-wrap;
 }
 .md li {
-  margin: 2px 0;
-  padding-left: 16px;
-  text-indent: -16px;
+  margin: 3px 0;
+  padding-left: 17px;
+  text-indent: -17px;
+}
+.md strong {
+  color: #f0f5fb;
+  font-weight: 600;
 }
 .md code {
-  background: #0b0e12;
-  padding: 1px 4px;
-  border-radius: 4px;
+  background: #0b1017;
+  border: 1px solid var(--color-line-soft);
+  padding: 0.5px 5px;
+  border-radius: 5px;
   font-family: ui-monospace, Consolas, monospace;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .md pre {
-  background: #0b0e12;
-  padding: 8px;
-  border-radius: 6px;
+  background: #0b1017;
+  border: 1px solid var(--color-line-soft);
+  padding: 10px 12px;
+  border-radius: 8px;
   overflow: auto;
   font-family: ui-monospace, Consolas, monospace;
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.md pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
 }
 .md table {
   border-collapse: collapse;
-  margin: 6px 0;
-  font-size: 12.5px;
+  margin: 8px 0;
+  font-size: 12px;
 }
 .md th,
 .md td {
   border: 1px solid var(--color-line);
-  padding: 3px 10px;
+  padding: 4px 10px;
   text-align: left;
+  vertical-align: top;
 }
 .md th {
   background: var(--color-panel2);
   font-weight: 600;
+  color: #e6edf5;
 }

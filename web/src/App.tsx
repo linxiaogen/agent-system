@@ -152,19 +152,39 @@ export default function App() {
     if (element && stickToBottom.current) element.scrollTop = element.scrollHeight;
   }, [timeline.blocks]);
 
+  const badge = !session
+    ? "…"
+    : !session.write_enabled
+      ? "只读"
+      : session.authenticated
+        ? "可发起"
+        : "回放（可写）";
+  const badgeClass =
+    session?.write_enabled && session.authenticated
+      ? "rounded-full border border-ok/30 bg-ok/10 px-2 py-0.5 text-[10.5px] tracking-wide text-ok"
+      : "rounded-full border border-line bg-panel2 px-2 py-0.5 text-[10.5px] tracking-wide text-dim";
+
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center gap-3 border-b border-line px-4 py-2">
-        <span className="text-[14px] font-semibold">agent-system</span>
-        <span className="rounded-full border border-line px-2 py-0.5 text-[11.5px] text-dim">
-          {session?.write_enabled ? (session.authenticated ? "可发起" : "回放（可写）") : "只读"}
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
+        <span className="grid h-6 w-6 place-items-center rounded-md bg-gradient-to-br from-[#6cb0ff] to-[#3a6fd0] text-[11px] font-bold text-[#07111d] shadow-[0_0_14px_rgba(90,162,255,0.35)]">
+          A
         </span>
-        <span className="text-[11.5px] text-dim">{runs.length} runs</span>
+        <span className="text-[13.5px] font-semibold tracking-tight">agent-system</span>
+        <span className={badgeClass}>{badge}</span>
+        <span className="tnum text-[11.5px] text-dim/80">{runs.length} runs</span>
 
-        <div className="ml-auto flex items-center gap-2">
-          {error && <span className="text-[11.5px] text-err">{error}</span>}
+        <div className="ml-auto flex items-center gap-3">
+          {error && (
+            <span className="max-w-[340px] truncate text-[11.5px] text-err" title={error}>
+              {error}
+            </span>
+          )}
           {session?.authenticated ? (
-            <span className="text-[12px] text-ok">已登录</span>
+            <span className="flex items-center gap-1.5 text-[11.5px] text-ok">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-ok" />
+              已登录
+            </span>
           ) : session?.write_enabled ? (
             <LoginForm
               onLogin={async (password) => {
@@ -177,7 +197,7 @@ export default function App() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <aside className="w-[290px] shrink-0 border-r border-line">
+        <aside className="w-[282px] shrink-0 border-r border-line bg-panel/30">
           <RunList runs={runs} currentRun={current?.run_id ?? null} onSelect={setCurrent} />
         </aside>
 
