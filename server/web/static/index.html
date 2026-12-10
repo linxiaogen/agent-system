@@ -364,7 +364,7 @@ function render(event) {
   if (type === "team.accepted" || type === "fanout.joined") {
     const text = type === "team.accepted"
       ? "✅ 收尾" + (data.forced ? "（轮数到顶，强制收尾）" : "")
-      : "└ 收齐 " + data.count + " 路结论，汇总中…";
+      : "└ 收齐 " + data.count + " 路结论";
     push(timeline, el("div", "status", text));
     return;
   }
