@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+
+import { groupByDay } from "./groupRuns";
+import type { RunSummaryRow } from "./types";
+
+function run(runId: string, updatedAt: string | null): RunSummaryRow {
+  return {
+    run_id: runId,
+    mode: "run",
+    task: runId,
+    model: null,
+    workspace: null,
+    events: 1,
+    status: "finished",
+    updated_at: updatedAt,
+  };
+}
+
+const NOW = new Date("2026-12-10T15:00:00+08:00");
+
+describe("groupByDay", () => {
+  it("分出今天 / 昨天 / 更早", () => {
+    const groups = groupByDay(
+      [
+        run("a", "2026-12-10T09:00:00+08:00"),
+        run("b", "2026-12-10T08:00:00+08:00"),
+        run("c", "2026-12-09T23:00:00+08:00"),
+        run("d", "2026-12-05T10:00:00+08:00"),
+      ],
+      NOW,
+    );
+
+    expect(groups.map((group) => group.label)).toEqual(["今天", "昨天", "12-05"]);
+    expect(groups[0]?.runs.map((row) => row.run_id)).toEqual(["a", "b"]);
+    expect(groups[1]?.runs.map((row) => row.run_id)).toEqual(["c"]);
+  });
+
+  it("保持传入顺序，不重新排序", () => {
+    const groups = groupByDay([run("newer", "2026-12-10T14:00:00+08:00"), run("older", "2026-12-10T09:00:00+08:00")], NOW);
+    expect(groups[0]?.runs.map((row) => row.run_id)).toEqual(["newer", "older"]);
+  });
+
+  it("同一天但跨月也能分对", () => {
+    const groups = groupByDay([run("x", "2026-11-30T23:00:00+08:00")], NOW);
+    expect(groups[0]?.label).toBe("11-30");
+  });
+
+  it("时间缺失或非法时归到「时间未知」", () => {
+    const groups = groupByDay([run("a", null), run("b", "not-a-date")], NOW);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.label).toBe("时间未知");
+    expect(groups[0]?.runs).toHaveLength(2);
+  });
+
+  it("空列表返回空分组", () => {
+    expect(groupByDay([], NOW)).toEqual([]);
+  });
+});

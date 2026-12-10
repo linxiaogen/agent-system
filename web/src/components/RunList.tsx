@@ -1,3 +1,4 @@
+import { groupByDay } from "../groupRuns";
 import type { RunSummaryRow } from "../types";
 
 interface Props {
@@ -37,45 +38,57 @@ export function RunList({ runs, currentRun, onSelect }: Props) {
     );
   }
 
+  const groups = groupByDay(runs);
+
   return (
     <div className="h-full overflow-y-auto">
-      {runs.map((run) => {
-        const active = run.run_id === currentRun;
-        return (
-          <button
-            key={run.run_id}
-            type="button"
-            onClick={() => onSelect(run)}
-            className={`relative block w-full border-b border-line-soft px-3.5 py-2.5 text-left transition-colors ${
-              active ? "bg-panel2" : "hover:bg-panel2/50"
-            }`}
-          >
-            {active && <span className="absolute inset-y-0 left-0 w-[2px] bg-accent" />}
+      {groups.map((group) => (
+        <section key={group.label}>
+          {/* 分组头吸顶：滚很多条也还知道自己在哪一天 */}
+          <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line-soft bg-panel/95 px-3.5 py-1 text-[10.5px] tracking-wider text-dim/70 backdrop-blur">
+            <span>{group.label}</span>
+            <span className="text-dim/40">{group.runs.length}</span>
+          </div>
 
-            <div className="flex items-center gap-2 text-[11px] text-dim">
-              <span
-                className={`inline-block h-1.5 w-1.5 rounded-full ${
-                  dotClass[run.status] ?? "bg-dim/50"
+          {group.runs.map((run) => {
+            const active = run.run_id === currentRun;
+            return (
+              <button
+                key={run.run_id}
+                type="button"
+                onClick={() => onSelect(run)}
+                className={`relative block w-full border-b border-line-soft px-3.5 py-2.5 text-left transition-colors ${
+                  active ? "bg-panel2" : "hover:bg-panel2/50"
                 }`}
-              />
-              <span className="tracking-wide">{run.mode}</span>
-              <span className="text-dim/50">·</span>
-              <span className="tnum">{run.events} 事件</span>
-            </div>
+              >
+                {active && <span className="absolute inset-y-0 left-0 w-[2px] bg-accent" />}
 
-            <div
-              className={`mt-1 truncate text-[12.5px] ${active ? "text-text" : "text-text/85"}`}
-              title={run.task ?? undefined}
-            >
-              {run.task || "（无任务描述）"}
-            </div>
+                <div className="flex items-center gap-2 text-[11px] text-dim">
+                  <span
+                    className={`inline-block h-1.5 w-1.5 rounded-full ${
+                      dotClass[run.status] ?? "bg-dim/50"
+                    }`}
+                  />
+                  <span className="tracking-wide">{run.mode}</span>
+                  <span className="text-dim/50">·</span>
+                  <span className="tnum">{run.events} 事件</span>
+                </div>
 
-            <div className="tnum mt-0.5 text-[10.5px] text-dim/70">
-              {formatTime(run.updated_at)}
-            </div>
-          </button>
-        );
-      })}
+                <div
+                  className={`mt-1 truncate text-[12.5px] ${active ? "text-text" : "text-text/85"}`}
+                  title={run.task ?? undefined}
+                >
+                  {run.task || "（无任务描述）"}
+                </div>
+
+                <div className="tnum mt-0.5 text-[10.5px] text-dim/70">
+                  {formatTime(run.updated_at)}
+                </div>
+              </button>
+            );
+          })}
+        </section>
+      ))}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { ApprovalCard } from "./ApprovalCard";
 import { AskCard } from "./AskCard";
 import { DiffView } from "./DiffView";
 import { Markdown } from "./Markdown";
+import { PlanCard } from "./PlanCard";
 import { ToolCard } from "./ToolCard";
 
 interface Props {
@@ -100,20 +101,10 @@ export function Timeline({ blocks, canAct, waiting = false, onDecide, onAnswer }
 
       case "fanout":
         return (
-          <div className="overflow-hidden rounded-lg border border-line bg-panel">
-            <div className="flex items-center gap-2 border-b border-line px-3.5 py-1.5">
-              <span className="text-accent">⤴</span>
-              <span className="text-[12px] text-text">拆成 {block.subtasks.length} 路并发</span>
-            </div>
-            <ol className="space-y-1.5 px-3.5 py-2.5">
-              {block.subtasks.map((task, index) => (
-                <li key={index} className="flex gap-2 text-[12.5px] text-dim">
-                  <span className="tnum text-dim/60">{String(index + 1).padStart(2, "0")}</span>
-                  <span>{task}</span>
-                </li>
-              ))}
-            </ol>
-          </div>
+          <PlanCard
+            kind="fanout"
+            items={block.subtasks.map((text, index) => ({ key: `s${index}`, text }))}
+          />
         );
 
       case "worker":
@@ -147,26 +138,15 @@ export function Timeline({ blocks, canAct, waiting = false, onDecide, onAnswer }
 
       case "teamPlan":
         return (
-          <div className="overflow-hidden rounded-lg border border-line bg-panel">
-            <div className="flex items-center gap-2 border-b border-line px-3.5 py-1.5">
-              <span className="text-accent">◈</span>
-              <span className="text-[12px] text-text">
-                派活 · 第 {block.round} 轮 · {block.assignments.length} 个 worker
-              </span>
-            </div>
-            <ol className="space-y-2 px-3.5 py-2.5">
-              {block.assignments.map((item, index) => (
-                <li key={index} className="flex gap-2 text-[12.5px]">
-                  <span className="tnum text-dim/60">{String(index + 1).padStart(2, "0")}</span>
-                  <span className="text-dim">
-                    <span className="text-text">{item.role}</span>
-                    <span className="text-dim/60"> · </span>
-                    {item.brief}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </div>
+          <PlanCard
+            kind="team"
+            round={block.round}
+            items={block.assignments.map((item, index) => ({
+              key: `a${index}`,
+              title: item.role,
+              text: item.brief,
+            }))}
+          />
         );
 
       case "teamReview": {
