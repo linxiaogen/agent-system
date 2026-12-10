@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { groupByDay } from "../groupRuns";
+import { groupByDay, dayLabel } from "../groupRuns";
 import type { RunSummaryRow } from "../types";
 
 interface Props {
@@ -11,6 +11,8 @@ interface Props {
   archived: string[];
   onArchive: (runId: string) => void;
   onUnarchive: (runId: string) => void;
+  /** 递增即展开当前选中项所在的组（新建 run 时用） */
+  expandSignal?: number;
 }
 
 const dotClass: Record<string, string> = {
@@ -45,10 +47,25 @@ export function RunList({
   archived,
   onArchive,
   onUnarchive,
+  expandSignal = 0,
 }: Props) {
-  // 分组默认：今天/昨天展开，更早的收起
+  // 分组默认全部收起：一天几十条，展开照样一屏放不下
   const [openState, setOpenState] = useState<Record<string, boolean>>(loadOpenState);
   const [showArchived, setShowArchived] = useState(false);
+  const lastSignal = useRef(expandSignal);
+
+  // 只有新建 run 时才自动展开它所在的组——首次加载保持收起，
+  // 否则自动选中最新一条会把「今天」整组撑开，又变回流水账
+  useEffect(() => {
+    if (expandSignal === lastSignal.current) return;
+    lastSignal.current = expandSignal;
+    const run = runs.find((row) => row.run_id === currentRun);
+    if (!run) return;
+    const label = dayLabel(run.updated_at);
+    setOpenState((prev) => (prev[label] ? prev : { ...prev, [label]: true }));
+    // 只在信号变化时处理
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expandSignal]);
 
   useEffect(() => {
     try {
@@ -62,7 +79,7 @@ export function RunList({
   const visible = runs.filter((run) => !archivedSet.has(run.run_id));
   const hidden = runs.filter((run) => archivedSet.has(run.run_id));
 
-  const isOpen = (label: string) => openState[label] ?? (label === "今天" || label === "昨天");
+  const isOpen = (label: string) => openState[label] ?? false;
   const toggle = (label: string) =>
     setOpenState((prev) => ({ ...prev, [label]: !isOpen(label) }));
 
@@ -94,8 +111,14 @@ export function RunList({
                 className="sticky top-0 z-10 flex w-full items-center gap-2 border-b border-line-soft bg-panel/95 px-3.5 py-1 text-left text-[10.5px] tracking-wider text-dim/70 backdrop-blur transition-colors hover:text-text"
               >
                 <span className="text-[9px]">{open ? "▾" : "▸"}</span>
-                <span>{group.label}</span>
-                <span className="text-dim/40">{group.runs.length}</span>
+                <span className="shrink-0">{group.label}</span>
+                <span className="shrink-0 text-dim/40">{group.runs.length}</span>
+                {/* 收起时给一行"最近一条"，不展开也知道这组里有什么 */}
+                {!open && group.runs[0] && (
+                  <span className="ml-auto min-w-0 truncate text-[10px] text-dim/45">
+                    {group.runs[0].task || group.runs[0].run_id}
+                  </span>
+                )}
               </button>
 
               {open &&

@@ -14,6 +14,20 @@ function dayKey(iso: string | null): string | null {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+/** 一个时间戳属于哪一组：「今天」/「昨天」/「MM-DD」/「时间未知」 */
+export function dayLabel(iso: string | null, now: Date = new Date()): string {
+  const key = dayKey(iso);
+  if (key === null) return "时间未知";
+
+  if (key === dayKey(now.toISOString())) return "今天";
+
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (key === dayKey(yesterday.toISOString())) return "昨天";
+
+  return key.slice(5); // MM-DD
+}
+
 /**
  * 按「今天 / 昨天 / 更早的日期」分组，保持传入顺序（新的在前）。
  *
@@ -21,21 +35,11 @@ function dayKey(iso: string | null): string | null {
  * 但分组一旦错了，左栏看着就会很怪。
  */
 export function groupByDay(runs: RunSummaryRow[], now: Date = new Date()): RunGroup[] {
-  const today = dayKey(now.toISOString());
-  const yesterdayDate = new Date(now);
-  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-  const yesterday = dayKey(yesterdayDate.toISOString());
-
   const groups: RunGroup[] = [];
   const index = new Map<string, RunGroup>();
 
   for (const run of runs) {
-    const key = dayKey(run.updated_at);
-    let label: string;
-    if (key === null) label = "时间未知";
-    else if (key === today) label = "今天";
-    else if (key === yesterday) label = "昨天";
-    else label = key.slice(5); // MM-DD
+    const label = dayLabel(run.updated_at, now);
 
     let group = index.get(label);
     if (!group) {

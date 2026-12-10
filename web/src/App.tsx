@@ -26,6 +26,8 @@ export default function App() {
   const [artifactsOverride, setArtifactsOverride] = useState<boolean | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [composerFocus, setComposerFocus] = useState(0);
+  /** 递增即让左栏展开当前选中项所在的组（新建 run 时用） */
+  const [expandSignal, setExpandSignal] = useState(0);
   // 默认显示工具卡片；关掉就是"只看对话"模式，选择记在本地
   const [showTools, setShowTools] = useState<boolean>(() => {
     try {
@@ -78,14 +80,14 @@ export default function App() {
     try {
       const payload = await api.runs();
       setRuns(payload.runs);
-      // 只在"还没选"或"选的那条没了"时才自动选第一个，
-      // 否则后台刷新会把正在看的时间线重置掉；归档的也别自动选中
+      // 首次加载选中最新一条（时间线不至于空着），但左栏分组保持收起；
+      // 选中的那条消失时清空
       const selected = currentRef.current;
       const firstVisible = payload.runs.find((row) => !archivedRef.current.includes(row.run_id));
       if (!selected && firstVisible) {
         setCurrent(firstVisible);
       } else if (selected && !payload.runs.some((row) => row.run_id === selected.run_id)) {
-        setCurrent(firstVisible ?? null);
+        setCurrent(null);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -166,6 +168,7 @@ export default function App() {
         currentRef.current = placeholder;
         setCurrent(placeholder);
         setNonce((value) => value + 1);
+        setExpandSignal((value) => value + 1);
         setError(null);
         void refreshRuns();
       } catch (cause) {
@@ -298,6 +301,7 @@ export default function App() {
             archived={archived}
             onArchive={archiveRun}
             onUnarchive={unarchiveRun}
+            expandSignal={expandSignal}
           />
         </aside>
 

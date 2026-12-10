@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { groupByDay } from "./groupRuns";
+import { dayLabel, groupByDay } from "./groupRuns";
 import type { RunSummaryRow } from "./types";
 
 function run(runId: string, updatedAt: string | null): RunSummaryRow {
@@ -54,5 +54,14 @@ describe("groupByDay", () => {
 
   it("空列表返回空分组", () => {
     expect(groupByDay([], NOW)).toEqual([]);
+  });
+});
+
+describe("dayLabel", () => {
+  it("给出单条记录属于哪一组（左栏用它决定展开哪一组）", () => {
+    expect(dayLabel("2026-12-10T09:00:00+08:00", NOW)).toBe("今天");
+    expect(dayLabel("2026-12-09T23:00:00+08:00", NOW)).toBe("昨天");
+    expect(dayLabel("2026-12-01T10:00:00+08:00", NOW)).toBe("12-01");
+    expect(dayLabel(null, NOW)).toBe("时间未知");
   });
 });
