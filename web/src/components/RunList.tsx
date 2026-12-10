@@ -32,11 +32,22 @@ function formatTime(iso: string | null): string {
   )}:${pad(date.getMinutes())}`;
 }
 
-function loadOpenState(): Record<string, boolean> {
+/** 每组默认只显示这么多条，剩下的点「显示其余 N 条」 */
+const PREVIEW = 6;
+
+function loadMap(key: string): Record<string, boolean> {
   try {
-    return JSON.parse(localStorage.getItem("groupOpen") ?? "{}") as Record<string, boolean>;
+    return JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, boolean>;
   } catch {
     return {};
+  }
+}
+
+function saveMap(key: string, value: Record<string, boolean>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* 隐私模式忽略 */
   }
 }
 
@@ -49,13 +60,16 @@ export function RunList({
   onUnarchive,
   expandSignal = 0,
 }: Props) {
-  // 分组默认全部收起：一天几十条，展开照样一屏放不下
-  const [openState, setOpenState] = useState<Record<string, boolean>>(loadOpenState);
+  // 今天/昨天默认展开，更早的日期默认收起；展开后每组只显示 6 条
+  const [openState, setOpenState] = useState<Record<string, boolean>>(() => loadMap("groupOpen"));
+  const [showAll, setShowAll] = useState<Record<string, boolean>>(() => loadMap("groupAll"));
   const [showArchived, setShowArchived] = useState(false);
   const lastSignal = useRef(expandSignal);
 
-  // 只有新建 run 时才自动展开它所在的组——首次加载保持收起，
-  // 否则自动选中最新一条会把「今天」整组撑开，又变回流水账
+  useEffect(() => saveMap("groupOpen", openState), [openState]);
+  useEffect(() => saveMap("groupAll", showAll), [showAll]);
+
+  // 新建 run 时自动展开它所在的组并显示完整列表，否则刚起的任务找不到
   useEffect(() => {
     if (expandSignal === lastSignal.current) return;
     lastSignal.current = expandSignal;
@@ -63,23 +77,17 @@ export function RunList({
     if (!run) return;
     const label = dayLabel(run.updated_at);
     setOpenState((prev) => (prev[label] ? prev : { ...prev, [label]: true }));
+    setShowAll((prev) => (prev[label] ? prev : { ...prev, [label]: true }));
     // 只在信号变化时处理
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expandSignal]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("groupOpen", JSON.stringify(openState));
-    } catch {
-      /* 隐私模式忽略 */
-    }
-  }, [openState]);
 
   const archivedSet = new Set(archived);
   const visible = runs.filter((run) => !archivedSet.has(run.run_id));
   const hidden = runs.filter((run) => archivedSet.has(run.run_id));
 
-  const isOpen = (label: string) => openState[label] ?? false;
+  const isOpen = (label: string) => openState[label] ?? (label === "今天" || label === "昨天");
+  const isAll = (label: string) => showAll[label] ?? false;
   const toggle = (label: string) =>
     setOpenState((prev) => ({ ...prev, [label]: !isOpen(label) }));
 
@@ -122,7 +130,7 @@ export function RunList({
               </button>
 
               {open &&
-                group.runs.map((run) => {
+                (isAll(group.label) ? group.runs : group.runs.slice(0, PREVIEW)).map((run) => {
                   const active = run.run_id === currentRun;
                   return (
                     <div
@@ -177,6 +185,16 @@ export function RunList({
                     </div>
                   );
                 })}
+
+              {open && !isAll(group.label) && group.runs.length > PREVIEW && (
+                <button
+                  type="button"
+                  onClick={() => setShowAll((prev) => ({ ...prev, [group.label]: true }))}
+                  className="w-full border-b border-line-soft px-3.5 py-1.5 text-left text-[10.5px] text-dim/60 transition-colors hover:text-text"
+                >
+                  ▾ 显示其余 {group.runs.length - PREVIEW} 条
+                </button>
+              )}
             </section>
           );
         })}
