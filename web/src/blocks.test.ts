@@ -10,12 +10,16 @@ beforeEach(() => {
 });
 
 /** 造一条事件。字段名照服务器实际发出来的写，写错这里也会暴露。 */
-function event(type: string, data: Record<string, unknown>): RunEvent {
+function event(
+  type: string,
+  data: Record<string, unknown>,
+  ts = "2026-01-01T00:00:00+00:00",
+): RunEvent {
   seq += 1;
   return {
     run_id: "run-test",
     seq,
-    ts: "2026-01-01T00:00:00+00:00",
+    ts,
     type,
     data,
   } as unknown as RunEvent;
@@ -199,6 +203,74 @@ describe("fanout / team", () => {
   });
 });
 
+describe("每轮耗时与 token", () => {
+  const started = () =>
+    event(
+      "run.started",
+      {
+        mode: "run",
+        task: "t",
+        model: null,
+        workspace: null,
+        max_steps: 30,
+        max_tokens: 0,
+        n: null,
+      },
+      "2026-01-01T00:00:00+00:00",
+    );
+
+  it("run.finished 带上这一轮的时长和 token 增量", () => {
+    const { blocks } = buildTimeline([
+      started(),
+      event(
+        "budget.updated",
+        { step: 1, max_steps: 30, tokens_used: 500, max_tokens: 0 },
+        "2026-01-01T00:00:01+00:00",
+      ),
+      event("run.finished", { usage: null }, "2026-01-01T00:00:12.4+00:00"),
+    ]);
+
+    const status = blocks.find((block) => block.kind === "status");
+    expect(status).toMatchObject({ meta: expect.stringContaining("12.4s") });
+    expect(status?.kind === "status" ? status.meta : "").toContain("500 tok");
+  });
+
+  it("接着聊的那一轮只算自己的 token（累计值要减掉起点）", () => {
+    const { blocks } = buildTimeline([
+      started(),
+      event(
+        "budget.updated",
+        { step: 1, max_steps: 30, tokens_used: 1000, max_tokens: 0 },
+        "2026-01-01T00:00:01+00:00",
+      ),
+      event("run.finished", { usage: null }, "2026-01-01T00:00:10+00:00"),
+      event("run.continued", { text: "接着说", history: 4 }, "2026-01-01T00:01:00+00:00"),
+      event(
+        "budget.updated",
+        { step: 2, max_steps: 30, tokens_used: 1500, max_tokens: 0 },
+        "2026-01-01T00:01:02+00:00",
+      ),
+      event("run.finished", { usage: null }, "2026-01-01T00:01:05+00:00"),
+    ]);
+
+    const statuses = blocks.filter((block) => block.kind === "status");
+    expect(statuses).toHaveLength(2);
+    const second = statuses[1];
+    expect(second?.kind === "status" ? second.meta : "").toContain("5.0s");
+    expect(second?.kind === "status" ? second.meta : "").toContain("500 tok");
+  });
+
+  it("没有 run.started（从中间回放）时不硬算时长", () => {
+    const { blocks } = buildTimeline([
+      event("msg.delta", { text: "半截", node: "agent" }, "2026-01-01T00:00:05+00:00"),
+      event("run.finished", { usage: null }, "2026-01-01T00:00:06+00:00"),
+    ]);
+
+    const status = blocks.find((block) => block.kind === "status");
+    expect(status?.kind === "status" ? status.meta : "x").toBeUndefined();
+  });
+});
+
 describe("终态与未知事件", () => {
   it("run.failed 生成失败块", () => {
     const { blocks } = buildTimeline([event("run.failed", { error: "PermissionError: data" })]);
@@ -235,6 +307,18 @@ describe("终态与未知事件", () => {
   });
 
   it("空事件流返回空时间线", () => {
-    expect(buildTimeline([])).toEqual({ blocks: [], budget: null });
+    expect(buildTimeline([])).toEqual({ blocks: [], budget: null, activeMs: 0 });
+  });
+
+  it("activeMs 只累计各轮运行时间，不含轮之间的空闲", () => {
+    const timeline = buildTimeline([
+      event("run.started", { mode: "run", task: "t", model: null, workspace: null, max_steps: 30, max_tokens: 0, n: null }, "2026-01-01T00:00:00+00:00"),
+      event("run.finished", { usage: null }, "2026-01-01T00:00:10+00:00"),
+      // 中间隔了 10 分钟才开始下一轮
+      event("run.continued", { text: "接着", history: 2 }, "2026-01-01T00:10:00+00:00"),
+      event("run.finished", { usage: null }, "2026-01-01T00:10:05+00:00"),
+    ]);
+
+    expect(timeline.activeMs).toBe(15_000);
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { DiffView } from "./DiffView";
+import { CopyButton } from "./CopyButton";
 import type { ToolResultData } from "../blocks";
 
 interface Props {
@@ -32,28 +33,41 @@ export function ToolCard({ name, args, result, pending = false }: Props) {
 
   return (
     <div className="rounded-lg border border-line bg-panel">
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-2 px-3.5 py-1.5 text-left transition-colors hover:bg-panel2/60"
-      >
-        <span className="text-[10px] text-dim/70">{open ? "▾" : "▸"}</span>
-        <span className="text-accent">⚙</span>
-        <span className="font-mono text-[12px] text-text">{name}</span>
-        {result ? (
-          <span className={ok ? "text-ok" : "text-err"}>{ok ? "✓" : "✗"}</span>
-        ) : pending ? (
-          <span className="rounded border border-warn/40 bg-warn/10 px-1.5 text-[10.5px] text-warn">
-            等待审批
+      {/* 折叠按钮和复制按钮是兄弟节点：button 不能嵌套 button，
+          否则点复制会连带把卡片收起 */}
+      <div className="flex items-center gap-2 px-3.5 py-1.5">
+        <button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:text-text"
+        >
+          <span className="text-[10px] text-dim/70">{open ? "▾" : "▸"}</span>
+          <span className="text-accent">⚙</span>
+          <span className="font-mono text-[12px] text-text">{name}</span>
+          {result ? (
+            <span className={ok ? "text-ok" : "text-err"}>{ok ? "✓" : "✗"}</span>
+          ) : pending ? (
+            <span className="rounded border border-warn/40 bg-warn/10 px-1.5 text-[10.5px] text-warn">
+              等待审批
+            </span>
+          ) : (
+            <span className="text-[11.5px] text-dim">运行中…</span>
+          )}
+          <span className="tnum ml-auto flex shrink-0 items-center gap-2 text-[11px] text-dim">
+            {result && !open && <span>{lines} 行</span>}
+            <span>{result?.durationMs != null ? `${Math.round(result.durationMs)}ms` : ""}</span>
           </span>
-        ) : (
-          <span className="text-[11.5px] text-dim">运行中…</span>
-        )}
-        <span className="tnum ml-auto flex items-center gap-2 text-[11px] text-dim">
-          {result && !open && <span>{lines} 行</span>}
-          <span>{result?.durationMs != null ? `${Math.round(result.durationMs)}ms` : ""}</span>
-        </span>
-      </button>
+        </button>
+
+        <CopyButton
+          text={
+            // run_command 复制命令本身；其他工具复制入参 JSON
+            name === "run_command" && typeof (args as { command?: unknown }).command === "string"
+              ? String((args as { command: string }).command)
+              : JSON.stringify(args, null, 2)
+          }
+        />
+      </div>
 
       {open && (
         <div className="space-y-2 border-t border-line/60 px-3.5 py-2.5">

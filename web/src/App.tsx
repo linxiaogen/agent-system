@@ -26,6 +26,22 @@ export default function App() {
   const [artifactsOverride, setArtifactsOverride] = useState<boolean | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [composerFocus, setComposerFocus] = useState(0);
+  // 默认显示工具卡片；关掉就是"只看对话"模式，选择记在本地
+  const [showTools, setShowTools] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("showTools") !== "0";
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("showTools", showTools ? "1" : "0");
+    } catch {
+      /* 隐私模式忽略 */
+    }
+  }, [showTools]);
   const currentRef = useRef<RunSummaryRow | null>(null);
   currentRef.current = current;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -142,10 +158,21 @@ export default function App() {
     }
   }, [refreshRuns]);
 
+  /** 失败后重跑：同一个任务和模式，新开一个 run */
+  const retry = useCallback(() => {
+    const run = currentRef.current;
+    if (!run?.task) return;
+    const mode: RunMode = run.mode === "fanout" || run.mode === "team" ? run.mode : "run";
+    void create({ task: run.task, workspace: run.workspace, mode, n: null });
+  }, [create]);
+
   const artifacts = useMemo(
     () => timeline.blocks.filter((block): block is Artifact => block.kind === "artifact"),
     [timeline.blocks],
   );
+
+  // 各轮运行时长之和（不含轮与轮之间的空闲）
+  const elapsedMs = timeline.activeMs > 0 ? timeline.activeMs : null;
 
   // 没产物的 run 不该白占 340px——跟着内容走，除非用户手动点过
   const artifactsVisible = artifactsOverride ?? artifacts.length > 0;
@@ -254,7 +281,10 @@ export default function App() {
             ended={stream.ended}
             artifactCount={artifacts.length}
             artifactsOpen={artifactsVisible}
+            elapsedMs={elapsedMs}
+            showTools={showTools}
             onCancel={() => void cancel()}
+            onToggleTools={() => setShowTools((value) => !value)}
             onToggleArtifacts={() => setArtifactsOverride(!artifactsVisible)}
           />
 
@@ -274,6 +304,8 @@ export default function App() {
                 blocks={timeline.blocks}
                 canAct={canAct}
                 waiting={current?.status === "waiting"}
+                showTools={showTools}
+                onRetry={retry}
                 onDecide={(decision) => {
                   const runId = currentRef.current?.run_id;
                   if (runId) void resume(runId, { [decision]: true });

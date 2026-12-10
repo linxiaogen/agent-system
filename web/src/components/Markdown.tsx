@@ -1,6 +1,8 @@
 import { Fragment } from "react";
 import type { ReactNode } from "react";
 
+import { CopyButton } from "./CopyButton";
+
 /**
  * 极简 Markdown。
  *
@@ -32,7 +34,6 @@ function inline(text: string): ReactNode[] {
 }
 
 const isTableRow = (line: string) => line.trim().startsWith("|") && line.trim().endsWith("|");
-
 // 注意字符类里 `-` 必须放最后：写成 [\s:-|] 会被解析成「: 到 |」的范围，
 // 而 '-' 是 0x2D、在 ':'(0x3A) 之前，于是连字符匹配不到，表格分隔行永远识别失败。
 const isSeparator = (line: string) => /^\|[\s:|-]+\|$/.test(line.trim());
@@ -43,6 +44,21 @@ const cells = (line: string) =>
     .replace(/\|$/, "")
     .split("|")
     .map((cell) => cell.trim());
+
+/** 代码块 + 悬停出现的复制按钮 */
+function CodeBlock({ code }: { code: string }) {
+  return (
+    <div className="group relative">
+      <CopyButton
+        text={code}
+        className="absolute right-2 top-2 opacity-0 transition-opacity group-hover:opacity-100"
+      />
+      <pre>
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
 
 function parseBlocks(text: string): ReactNode[] {
   const lines = text.split("\n");
@@ -80,11 +96,7 @@ function parseBlocks(text: string): ReactNode[] {
     if (raw.trim().startsWith("```")) {
       flushList();
       if (code) {
-        out.push(
-          <pre key={key++}>
-            <code>{code.join("\n")}</code>
-          </pre>,
-        );
+        out.push(<CodeBlock key={key++} code={code.join("\n")} />);
         code = null;
       } else {
         code = [];
@@ -194,11 +206,7 @@ function parseBlocks(text: string): ReactNode[] {
   flushList();
 
   if (code) {
-    out.push(
-      <pre key={key++}>
-        <code>{code.join("\n")}</code>
-      </pre>,
-    );
+    out.push(<CodeBlock key={key++} code={(code as string[]).join("\n")} />);
   }
   return out;
 }

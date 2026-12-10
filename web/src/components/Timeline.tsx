@@ -11,8 +11,12 @@ interface Props {
   canAct: boolean;
   /** run 停在审批 / 反问上 */
   waiting?: boolean;
+  /** 关掉就看"对话"：隐藏工具调用卡片 */
+  showTools?: boolean;
   onDecide: (decision: "approve" | "deny") => void;
   onAnswer: (text: string) => void;
+  /** 失败后重跑（同一个任务/模式，新开一个 run） */
+  onRetry?: () => void;
 }
 
 const TONE: Record<string, string> = {
@@ -22,17 +26,28 @@ const TONE: Record<string, string> = {
   info: "text-dim",
 };
 
-function Status({ text, tone }: { text: string; tone: string }) {
+function Status({ text, tone, meta }: { text: string; tone: string; meta?: string }) {
   return (
     <div className="flex items-center gap-3 py-1">
       <span className="h-px flex-1 bg-line-soft" />
-      <span className={`text-[11.5px] tracking-wide ${TONE[tone] ?? "text-dim"}`}>{text}</span>
+      <span className={`text-[11.5px] tracking-wide ${TONE[tone] ?? "text-dim"}`}>
+        {text}
+        {meta && <span className="tnum ml-2 text-dim/60">{meta}</span>}
+      </span>
       <span className="h-px flex-1 bg-line-soft" />
     </div>
   );
 }
 
-export function Timeline({ blocks, canAct, waiting = false, onDecide, onAnswer }: Props) {
+export function Timeline({
+  blocks,
+  canAct,
+  waiting = false,
+  showTools = true,
+  onDecide,
+  onAnswer,
+  onRetry,
+}: Props) {
   if (blocks.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3">
@@ -47,10 +62,12 @@ export function Timeline({ blocks, canAct, waiting = false, onDecide, onAnswer }
     );
   }
 
+  const visible = showTools ? blocks : blocks.filter((block) => block.kind !== "tool");
+
   return (
     <div className="mx-auto w-full max-w-[1120px] px-5 py-4">
       <div className="space-y-2.5">
-        {blocks.map((block) => (
+        {visible.map((block) => (
           <div key={block.id} className="block-enter">
             {renderBlock(block)}
           </div>
@@ -106,7 +123,7 @@ export function Timeline({ blocks, canAct, waiting = false, onDecide, onAnswer }
         return <AskCard question={block.question} canAct={canAct} onAnswer={onAnswer} />;
 
       case "status":
-        return <Status text={block.text} tone={block.tone} />;
+        return <Status text={block.text} tone={block.tone} meta={block.meta} />;
 
       case "fanout":
         return (
@@ -215,7 +232,18 @@ export function Timeline({ blocks, canAct, waiting = false, onDecide, onAnswer }
       case "failure":
         return (
           <div className="rounded-lg border border-err/40 bg-err/[0.08] px-3.5 py-2.5">
-            <div className="text-[12px] text-err">run 失败</div>
+            <div className="flex items-center gap-2">
+              <span className="text-[12px] text-err">run 失败</span>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="ml-auto rounded border border-err/40 px-2 py-0.5 text-[11px] text-err transition-colors hover:bg-err/10"
+                >
+                  重试
+                </button>
+              )}
+            </div>
             <div className="mt-0.5 font-mono text-[12px] text-dim">{block.text}</div>
           </div>
         );

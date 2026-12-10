@@ -41,7 +41,7 @@ export type Block =
       resolved?: { decision: string; status: string };
     }
   | { kind: "ask"; id: number; requestId: string; question: string }
-  | { kind: "status"; id: number; text: string; tone: Tone }
+  | { kind: "status"; id: number; text: string; tone: Tone; meta?: string }
   | { kind: "fanout"; id: number; subtasks: string[] }
   | {
       kind: "worker";
@@ -74,6 +74,8 @@ export interface Budget {
 export interface Timeline {
   blocks: Block[];
   budget: Budget | null;
+  /** 各轮运行时长之和（毫秒）；轮与轮之间的空闲不算 */
+  activeMs: number;
 }
 
 export function buildTimeline(events: RunEvent[]): Timeline {
@@ -83,6 +85,34 @@ export function buildTimeline(events: RunEvent[]): Timeline {
   let budget: Budget | null = null;
   let streaming: Block | null = null;
 
+  // 一轮对话的起点：用来算这一轮花了多久、多少 token
+  let turnStartTs: number | null = null;
+  let turnStartTokens = 0;
+  /** 各轮运行时长之和（不含轮与轮之间的空闲时间） */
+  let activeMs = 0;
+
+  const beginTurn = (ts: string) => {
+    turnStartTs = Date.parse(ts);
+    turnStartTokens = budget?.tokensUsed ?? 0;
+  };
+
+  /** 结束当前这一轮，返回时长（秒）；顺便累计进 activeMs */
+  const endTurn = (ts: string): number | null => {
+    const end = Date.parse(ts);
+    if (turnStartTs === null || Number.isNaN(end)) return null;
+    const span = end - turnStartTs;
+    turnStartTs = null;
+    if (span < 0) return null;
+    activeMs += span;
+    return span / 1000;
+  };
+
+  const turnMeta = (seconds: number | null): string | undefined => {
+    if (seconds === null) return undefined;
+    const tokens = Math.max(0, (budget?.tokensUsed ?? 0) - turnStartTokens);
+    return `${formatDuration(seconds)}${tokens > 0 ? ` · ${formatTokens(tokens)} tok` : ""}`;
+  };
+
   const closeStream = () => {
     streaming = null;
   };
@@ -91,6 +121,16 @@ export function buildTimeline(events: RunEvent[]): Timeline {
     const id = event.seq;
 
     switch (event.type) {
+      case "run.started":
+      case "run.continued": {
+        beginTurn(event.ts);
+        if (event.type === "run.continued") {
+          closeStream();
+          blocks.push({ kind: "user", id, text: event.data.text });
+        }
+        break;
+      }
+
       case "msg.delta": {
         if (streaming && streaming.kind === "agent") {
           streaming.text += event.data.text;
@@ -338,21 +378,27 @@ export function buildTimeline(events: RunEvent[]): Timeline {
         break;
       }
 
-      case "run.continued": {
-        closeStream();
-        blocks.push({ kind: "user", id, text: event.data.text });
-        break;
-      }
-
       case "run.paused": {
         closeStream();
-        blocks.push({ kind: "status", id, text: "— 已暂停，等你审批或回答 —", tone: "warn" });
+        blocks.push({
+          kind: "status",
+          id,
+          text: "— 已暂停，等你审批或回答 —",
+          tone: "warn",
+          meta: turnMeta(endTurn(event.ts)),
+        });
         break;
       }
 
       case "run.finished": {
         closeStream();
-        blocks.push({ kind: "status", id, text: "— run 结束 —", tone: "ok" });
+        blocks.push({
+          kind: "status",
+          id,
+          text: "— run 结束 —",
+          tone: "ok",
+          meta: turnMeta(endTurn(event.ts)),
+        });
         break;
       }
 
@@ -362,11 +408,29 @@ export function buildTimeline(events: RunEvent[]): Timeline {
     }
   }
 
-  return { blocks, budget };
+  // 最后一轮还没结束（run 正在跑）：把它到当前为止的时长也算进去
+  if (turnStartTs !== null) {
+    const last = events[events.length - 1];
+    const end = last ? Date.parse(last.ts) : Number.NaN;
+    if (!Number.isNaN(end) && end >= turnStartTs) activeMs += end - turnStartTs;
+  }
+
+  return { blocks, budget, activeMs };
 }
 
 function formatMs(value: number | null | undefined): string {
   if (value == null) return "";
   if (value < 1000) return `${Math.round(value)}ms`;
   return `${(value / 1000).toFixed(1)}s`;
+}
+
+export function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m${Math.round(seconds % 60)}s`;
+}
+
+export function formatTokens(count: number): string {
+  if (count < 1000) return String(count);
+  return `${(count / 1000).toFixed(1)}k`;
 }

@@ -1,3 +1,4 @@
+import { formatDuration } from "../blocks";
 import type { Budget } from "../blocks";
 import type { RunSummaryRow } from "../types";
 
@@ -7,9 +8,12 @@ interface Props {
   connected: boolean;
   retries: number;
   ended: boolean;
+  elapsedMs: number | null;
+  showTools: boolean;
   artifactCount: number;
   artifactsOpen: boolean;
   onCancel: () => void;
+  onToggleTools: () => void;
   onToggleArtifacts: () => void;
 }
 
@@ -23,9 +27,12 @@ export function StatusBar({
   connected,
   retries,
   ended,
+  elapsedMs,
+  showTools,
   artifactCount,
   artifactsOpen,
   onCancel,
+  onToggleTools,
   onToggleArtifacts,
 }: Props) {
   const live = run?.status === "running";
@@ -74,6 +81,13 @@ export function StatusBar({
         </>
       )}
 
+      {elapsedMs != null && (
+        <>
+          <span className="h-3 w-px bg-line" />
+          <span className="tnum font-mono text-dim/80">{formatDuration(elapsedMs / 1000)}</span>
+        </>
+      )}
+
       <div className="ml-auto flex items-center gap-2">
         {retries > 0 && !ended && <span className="text-warn">重连中 · {retries}</span>}
         {!connected && !ended && retries === 0 && <span className="text-warn">连接中…</span>}
@@ -82,6 +96,10 @@ export function StatusBar({
           className={`inline-block h-1.5 w-1.5 rounded-full ${dotClass}`}
           title={ended ? "已结束" : connected ? "已连接" : "未连接"}
         />
+
+        <button type="button" onClick={onToggleTools} className={buttonClass}>
+          {showTools ? "隐藏工具" : "显示工具"}
+        </button>
 
         <button
           type="button"
