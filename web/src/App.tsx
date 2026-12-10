@@ -129,11 +129,11 @@ export default function App() {
   // 没产物的 run 不该白占 340px——跟着内容走，除非用户手动点过
   const artifactsVisible = artifactsOverride ?? artifacts.length > 0;
 
-  // 切 run 时把"跟随底部"的意图恢复成默认，别把上一条的滚动位置带过来
+  // 切 run 时：正在跑的跟着底部走，已经结束的从头开始读
   useEffect(() => {
-    stickToBottom.current = true;
+    stickToBottom.current = current?.status === "running";
     setArtifactsOverride(null);
-  }, [current?.run_id]);
+  }, [current?.run_id, current?.status]);
 
   // 用户在底部附近时才自动滚动；他自己往上翻了就别抢
   useEffect(() => {

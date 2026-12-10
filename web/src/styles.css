@@ -184,7 +184,8 @@ body {
   list-style: disc;
 }
 .md ol {
-  list-style: decimal;
+  /* 序号由模型自己写在文本里（"1. …"），这里再让浏览器数一遍就成了 "1. 1. …" */
+  list-style: none;
 }
 .md li {
   margin: 3px 0;
@@ -225,10 +226,9 @@ body {
   border-collapse: collapse;
   margin: 8px 0;
   font-size: 12px;
-  /* 按内容自然宽度排布，再由外层容器横向滚动：
-     否则六列的表格会被压扁，"输入可控性"这种表头会变成竖排 */
-  width: max-content;
-  min-width: 100%;
+  /* 铺满容器而不是按内容撑开：max-content 会让六列表变成 3000px 宽，
+     右侧 2/3 直接被裁掉，用户根本不知道后面还有列 */
+  width: 100%;
 }
 .md th,
 .md td {
@@ -236,10 +236,13 @@ body {
   padding: 4px 10px;
   text-align: left;
   vertical-align: top;
+  /* 长串（URL、代码）强制换行，别撑破列 */
+  word-break: break-word;
 }
 .md th {
   background: var(--color-panel2);
   font-weight: 600;
   color: #e6edf5;
+  /* 表头不换行，列不会被压成"一个字一行" */
   white-space: nowrap;
 }

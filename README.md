@@ -165,9 +165,16 @@ pip install -e ".[web]"                    # 首次要装 fastapi / uvicorn
 cd web
 npm install          # 第一次
 npm run build        # tsc --noEmit + vite build → ../server/web/static
-npm test             # vitest：blocks.ts（事件 → 时间线）的 16 条用例
+npm test             # vitest：blocks.ts（事件 → 时间线）与 Markdown 解析，24 条用例
 npm run dev          # 开发模式：5173，/api 自动代理到 8000，支持热更新
+
+# 无头截图（用本机已装的 Chrome/Edge，不下载浏览器）
+npm run shot -- --login agent-demo --out ../.tmp/shots/app.png
+npm run shot -- --click "历史快照" --out ../.tmp/shots/history.png
 ```
+
+`npm run shot` 会把页面的 `console.error` / `pageerror` / 失败请求一起打出来，
+改完样式直接看图，不用靠肉眼猜——之前「表格被压扁成竖排」「右列被裁掉」都是这么发现的。
 
 结构：`types.ts` 是事件协议的类型定义（照服务器实际字段写的）、`useRunStream.ts`
 是 SSE 订阅（**指数退避重连 + 30fps 合批**）、`blocks.ts` 把事件流折叠成时间线块

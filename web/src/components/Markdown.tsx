@@ -112,6 +112,33 @@ function parseBlocks(text: string): ReactNode[] {
         i += 1;
       }
       i -= 1; // 外层循环还会 i++，退回一格
+
+      if (header.length >= 5) {
+        // 列太多（比如审计表）就别硬排了：1120px 里六列每列只有 ~175px，
+        // 长文本会被拆成"12 / 0"这种碎片。改成一张卡一行，读起来顺得多。
+        out.push(
+          <div key={key++} className="space-y-2">
+            {rows.map((row, rowIndex) => (
+              <div
+                key={rowIndex}
+                className="rounded-md border border-line bg-panel2/40 px-3 py-2"
+              >
+                <div className="font-mono text-[11.5px] text-text">{inline(row[0] ?? "")}</div>
+                <div className="mt-1 space-y-0.5">
+                  {row.slice(1).map((cell, cellIndex) => (
+                    <div key={cellIndex} className="flex gap-2 text-[11.5px] leading-relaxed">
+                      <span className="w-[76px] shrink-0 text-dim">{header[cellIndex + 1]}</span>
+                      <span className="min-w-0 flex-1 text-text/85">{inline(cell)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>,
+        );
+        continue;
+      }
+
       out.push(
         <div key={key++} className="overflow-x-auto">
           <table>

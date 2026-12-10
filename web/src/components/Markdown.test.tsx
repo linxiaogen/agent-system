@@ -33,6 +33,20 @@ describe("Markdown", () => {
     expect(out).toContain("<td>1</td>");
   });
 
+  it("列太多的表格改成堆叠卡片（表格在窄容器里排不开）", () => {
+    const out = html(
+      [
+        "| 文件 | 入口 | 内容 | 可控性 | 防护 | 边界 |",
+        "|---|---|---|---|---|---|",
+        "| shell.py:44 | 模型 | subprocess | 完全可控 | timeout | 无白名单 |",
+      ].join("\n"),
+    );
+
+    expect(out).not.toContain("<table>");
+    expect(out).toContain("shell.py:44");
+    expect(out).toContain("无白名单");
+  });
+
   it("列表渲染成 ul / ol，而不是散的 li", () => {
     const out = html("- 第一条\n- 第二条\n\n1. 甲\n2. 乙");
 
