@@ -1,0 +1,51 @@
+import type { RunMode, RunSummaryRow, Session } from "./types";
+
+/** 出错时把后端的 detail 抛出来，方便直接显示 */
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
+    ...init,
+  });
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as { detail?: string };
+    throw new Error(payload.detail || `HTTP ${response.status}`);
+  }
+  return (await response.json()) as T;
+}
+
+export const api = {
+  session: () => request<Session>("/api/auth/session"),
+
+  login: (password: string) =>
+    request<{ authenticated: boolean }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+
+  runs: () => request<{ runs: RunSummaryRow[]; count: number }>("/api/runs"),
+
+  run: (runId: string) => request<RunSummaryRow>(`/api/runs/${encodeURIComponent(runId)}`),
+
+  history: (runId: string) =>
+    request<{ snapshots: { index: number; step: number; messages: number; next: string[] }[] }>(
+      `/api/runs/${encodeURIComponent(runId)}/history`,
+    ),
+
+  create: (body: { task: string; workspace: string | null; mode: RunMode; n: number | null }) =>
+    request<{ run_id: string; mode: string }>("/api/runs", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  resume: (runId: string, body: Record<string, unknown>) =>
+    request<{ ok: boolean }>(`/api/runs/${encodeURIComponent(runId)}/resume`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  cancel: (runId: string) =>
+    request<{ ok: boolean }>(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
+      method: "POST",
+      body: "{}",
+    }),
+};

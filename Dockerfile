@@ -1,5 +1,19 @@
-# 单镜像：Python 运行时 + 应用。前端是纯静态单页，不需要 Node 构建阶段
-# （原设计写的是「Node 构建 → Python 运行时」多阶段，实际用不上）。
+# ---------- 阶段一：构建前端 ----------
+# 前端是 Vite + React + TS + Tailwind，必须先编译成静态文件。
+# 单独一个阶段的好处：Node 工具链和 node_modules 不会进最终镜像。
+FROM node:22-alpine AS web
+
+WORKDIR /web
+# 先拷 lockfile 再装，依赖没变就命中缓存
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+
+COPY web/ ./
+# vite.config 里的 outDir 指向仓库内的 static 目录，镜像里改成独立目录，
+# 最后由运行时阶段统一拷进去
+RUN npx vite build --outDir /web/dist --emptyOutDir
+
+# ---------- 阶段二：运行时 ----------
 FROM python:3.13-slim
 
 # 3.13 而不是 3.14：sitecustomize.py 那个 os.mkdir 补丁是为 Windows + 3.14 准备的，
@@ -7,20 +21,19 @@ FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    # Web 只读接口要能读到这些目录
     AGENT_LOG_DIR=/app/data/logs \
     AGENT_DB_PATH=/app/data/agent.db \
-    # 容器里允许 agent 跑 run 的根目录（挂卷进来）
     AGENT_WORKSPACE_ROOT=/app/work
 
 WORKDIR /app
 
-# 先拷依赖清单再装，利用层缓存
 COPY pyproject.toml README.md ./
 COPY cli ./cli
 COPY server ./server
-RUN pip install --no-cache-dir ".[web]" && \
-    pip install --no-cache-dir "uvicorn>=0.30"
+RUN pip install --no-cache-dir ".[web]"
+
+# 用刚构建的产物覆盖仓库里提交的那份，保证镜像里的前端和源码一致
+COPY --from=web /web/dist/ ./server/web/static/
 
 # 非 root：容器里 agent 能执行任意命令，这一层就是最后的安全边界
 RUN useradd --create-home --uid 10001 agent && \

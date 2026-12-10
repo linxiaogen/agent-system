@@ -11,6 +11,7 @@ __pycache__
 build
 dist
 tests
+web/node_modules
 examples
 scripts
 *.md

@@ -41,12 +41,13 @@
 | 持久化 | langgraph-checkpoint-sqlite（AsyncSqliteSaver） | 图状态快照，按 thread 组织 |
 | Web | FastAPI + uvicorn | SSE |
 | 事件库 | SQLite (WAL) | 展示用事件流 + run 元数据 |
-| 前端 | Vite + React + TS + Tailwind | |
-| 流式 | SSE | 断线重连 + Last-Event-ID |
+| 前端 | Vite + React + TS + Tailwind | 已实现（`web/`），产物由 FastAPI 托管 |
+| 流式 | SSE | 断线重连（自己实现指数退避）+ `seq` 去重 |
 | LLM | LangChain 的 Chat 模型封装（OpenAI 兼容） | 换模型只改环境变量 |
-| 部署 | Docker 单镜像 + Caddy | |
+| 部署 | Docker 多阶段 + Caddy | Node 构建前端 → Python 运行时 |
 
-版本全部锁死在 lockfile 里。
+版本锁定情况：**前端有 `web/package-lock.json`**（`npm ci` 可复现），
+**Python 侧仍没有 lockfile**（`pyproject.toml` 是范围约束），见 §14.2。
 
 ---
 
@@ -213,13 +214,23 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 
 ---
 
-## 8. 前端（与 v1 相同）
+## 8. 前端
 
-三栏：run 列表 / 事件时间线 / 产物。组件：`Timeline`、`ToolCard`（可折叠）、`ApprovalCard`、`DiffView`、`Composer`、`StatusBar`。
+三栏：run 列表 / 事件时间线 / 产物。组件：`Timeline`、`ToolCard`、`ApprovalCard`、
+`DiffView`、`Composer`、`StatusBar`、`AskCard`、`LoginForm`、`RunList`、`Markdown`
+——都在 `web/src/components/`，一件一个文件。
 
-- `useRunStream`：EventSource + 指数退避，靠 `Last-Event-ID` 补发
-- 增量渲染节流 ~30fps
-- 不做乐观更新，事件流唯一真相
+承诺的三条，实现情况：
+
+| 承诺 | 实现 |
+|---|---|
+| `useRunStream`：EventSource + 指数退避 | ✅ `web/src/useRunStream.ts`：0.5s 起翻倍、10s 封顶；重连后服务端会从头重放，靠单调递增的 `seq` 去重（比依赖 `Last-Event-ID` 更省事，因为我们自己控制重连时机） |
+| 增量渲染节流 ~30fps | ✅ 事件先进缓冲，每 33ms 才 `setState` 一次 |
+| 不做乐观更新，事件流唯一真相 | ✅ 界面全部由 `blocks.ts` 从事件折叠出来；审批按钮点了也只是发请求，等 `approval.resolved` 事件回来才改状态 |
+
+额外的：事件协议在 `web/src/types.ts` 里是**判别式联合**（discriminated union），
+字段写错编译期就报错——上一版 vanilla 里我把 `call_id` 写成 `id`、`output` 写成
+`result`，运行时才表现为界面上少了一块。
 
 ---
 
@@ -311,7 +322,7 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 
 | 原设计 | 实际做法 | 原因 |
 |---|---|---|
-| Vite + React + TS + Tailwind | 单页 vanilla JS（`server/web/static/index.html`） | 无构建步骤，改完刷新即可；代价是没有组件化 |
+| Vite + React + TS + Tailwind | **已按设计实现**（曾经先做了一版单页 vanilla，后来重写） | 见 §14.4 |
 | `service/runs.py` 的 RunService | Web spawn `python -m cli.main ...` 子进程 | 少一层封装、进程隔离；代价是只能轮询日志 |
 | 事件存 SQLite(WAL) EventStore | 只有 JSONL | 两层持久化目前只落地了 checkpointer 那层 |
 | `gate → agent`（§5 的图） | 批准 → `tools`，拒绝 → `agent` | 按原样会让模型重复发同一个危险调用，撞 gate 死循环 |
@@ -326,9 +337,10 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
    `rm -f` 被拦后，模型改用 `python -c "os.remove(...)"` 删同样的文件。已补规则，
    但这是打地鼠；真正隔离要靠容器（§9 最后一行说的就是这个）。
 3. **没有用户体系**：单口令 + 签名 cookie，改口令 = 所有会话失效；没有按用户权限。
-4. **前端没有自动化测试**：JS 只做了手工验证 + 把纯函数抠出来用 node 跑
-   （Markdown 渲染的死循环就是这么发现的）。
-5. **EventStore / 回放游标**：SSE 的重连靠 `Last-Event-ID`（`seq`），但没有独立的事件库，
+4. **前端没有自动化测试**：有 `tsc --noEmit` 类型检查兜底，也有 Python 侧断言
+   「index.html 引用的 js/css 必须能取到」（防白屏、防忘 build），但组件行为、
+   事件折叠逻辑（`blocks.ts`）还没有单测——它是纯函数，接 vitest 就能测。
+5. **EventStore / 回放游标**：SSE 的重连靠自己重放 + `seq` 去重，没有独立的事件库，
    所以「跨 run 检索事件」做不到。
 
 ### 14.3 验收是怎么做的
@@ -342,3 +354,19 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 | M4 | 2 个 worker 子图各 3 步、5-6 次工具调用，评审一次通过 |
 | M5 | `agent history` 列快照；`agent replay --step 5` 后历史从 9 个涨到 13 个（新分支） |
 | M6 | 浏览器里登录 → 发起 run → 看流式输出；审批卡片上点批准；`agent demo` 回归 |
+
+### 14.4 前端为什么先做了一版，又重写了
+
+第一版为了省掉构建步骤，用单页 vanilla JS 写了 769 行（一个 `index.html` 装下全部）。
+它跑通了，但代价逐渐显出来：
+
+- 组件全挤成 12 个函数，`Timeline` 的每种卡片都在同一个 `render()` 里做 `if`
+- **没有类型**：事件字段全靠约定，我把 `call_id` 写成 `id`、`output` 写成 `result`，
+  界面少了一块才发现
+- Markdown 是"拼字符串 + innerHTML"，XSS 全凭每条路径都记得转义
+- §8 承诺的重连退避和 30fps 节流一条都没做
+
+于是按原设计重写：`web/` 目录、Vite + React + TS + Tailwind、组件一件一文件、
+事件协议做成判别式联合、Markdown 解析成 React 节点（浏览器天然转义）、
+重连和节流都补上。代价是多了 Node 工具链和一次构建（`npm run build`），
+换来的是改字段会编译报错、而不是上线后白屏。

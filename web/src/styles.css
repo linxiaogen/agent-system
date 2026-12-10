@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+/* 调色板沿用原来那套深色，只是换成 Tailwind 的 --color-* 变量，
+   这样 bg-panel / text-dim / border-line 这些工具类能直接用 */
+@theme {
+  --color-bg: #0b0e12;
+  --color-panel: #11161d;
+  --color-panel2: #161d26;
+  --color-line: #222c38;
+  --color-text: #d7dee8;
+  --color-dim: #7d8b9c;
+  --color-accent: #4f9cf9;
+  --color-ok: #3fb950;
+  --color-warn: #d29922;
+  --color-err: #f85149;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font:
+    13px/1.55 -apple-system,
+    "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+}
+
+/* 滚动条细一点，别抢戏 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2b3644 transparent;
+}
+
+/* Markdown 渲染出来的块，统一在这里定样式，组件里就不用重复写类名 */
+.md h3 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e8eef7;
+}
+.md p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+}
+.md li {
+  margin: 2px 0;
+  padding-left: 16px;
+  text-indent: -16px;
+}
+.md code {
+  background: #0b0e12;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+.md pre {
+  background: #0b0e12;
+  padding: 8px;
+  border-radius: 6px;
+  overflow: auto;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+.md table {
+  border-collapse: collapse;
+  margin: 6px 0;
+  font-size: 12.5px;
+}
+.md th,
+.md td {
+  border: 1px solid var(--color-line);
+  padding: 3px 10px;
+  text-align: left;
+}
+.md th {
+  background: var(--color-panel2);
+  font-weight: 600;
+}

@@ -149,13 +149,28 @@ worker 只给**只读工具**（list_files / read_file）：它们是调研员�
 没开 custom 流时 `get_stream_writer()` 是空写，不影响普通 `ainvoke`——所以同一份节点
 代码既能给 CLI 流式用，也能在子图里被 `ainvoke` 调。
 
-## 只读回放界面（M6）
+## Web 界面（M6）
 
 ```powershell
 pip install -e ".[web]"                    # 首次要装 fastapi / uvicorn
 .\.venv\Scripts\agent.exe web --port 8000  # 默认只绑 127.0.0.1
 # 浏览器打开 http://127.0.0.1:8000
 ```
+
+前端是 **Vite + React + TypeScript + Tailwind**（`web/`），构建产物落在
+`server/web/static/` 并由 FastAPI 托管。仓库里提交了构建产物，所以克隆下来不装 Node
+也能直接看界面；改了前端才需要重新构建：
+
+```powershell
+cd web
+npm install          # 第一次
+npm run build        # tsc --noEmit + vite build → ../server/web/static
+npm run dev          # 开发模式：5173，/api 自动代理到 8000，支持热更新
+```
+
+结构：`types.ts` 是事件协议的类型定义（照服务器实际字段写的）、`useRunStream.ts`
+是 SSE 订阅（**指数退避重连 + 30fps 合批**）、`blocks.ts` 把事件流折叠成时间线块
+（纯函数）、`components/` 是各个卡片。
 
 三栏：run 列表 / 事件时间线 / 快照历史。时间线里工具调用带耗时、写文件直接渲染
 unified diff（`+`/`-` 上色）、审批和反问各有自己的卡片；`历史快照` 面板列出 M5 的
@@ -259,8 +274,13 @@ server/web/runs.py       扫 data/logs 的读取层（不 import FastAPI，可�
 server/web/app.py        FastAPI：只读回放 + 登录 + 写接口（起/续/取消）
 server/web/runner.py     把 run 变成子进程（进程隔离，崩了不带走 Web）
 server/web/auth.py       单口令 + HMAC 签名 cookie + 登录限流
-server/web/static/index.html  单页前端：EventSource + 三栏
-Dockerfile               单镜像（Python 3.13，非 root，单 worker）
+server/web/static/       前端构建产物（由 web/ 构建生成，已提交）
+web/                     前端源码：Vite + React + TS + Tailwind
+  src/types.ts           事件协议类型（照服务器实际字段写）
+  src/useRunStream.ts    SSE 订阅：指数退避重连 + 30fps 合批 + seq 去重
+  src/blocks.ts          事件流 → 时间线块（纯函数，好测）
+  src/components/        Timeline / ToolCard / ApprovalCard / DiffView / Composer…
+Dockerfile               多阶段：Node 构建前端 → Python 运行时（非 root，单 worker）
 docker-compose.yml       app + 可选 Caddy
 Caddyfile                反代，SSE 关缓冲
 scripts/docker.ps1       构建/启动/日志的快捷入口

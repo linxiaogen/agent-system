@@ -10,3 +10,4 @@ key.txt
 *.egg-info/
 build/
 dist/
+web/node_modules/

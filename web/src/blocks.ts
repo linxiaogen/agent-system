@@ -1,0 +1,365 @@
+/**
+ * 事件 → 时间线块。
+ *
+ * 这层是**纯函数**：给一串事件，返回要渲染的块。好处是可测（`blocks.test.ts`），
+ * 也不必让每个组件自己从事件流里找上下文。
+ *
+ * 关键规则：
+ * - 连续 ``msg.delta`` 合并成一个「正在流式输出」的气泡；
+ *   ``msg.completed`` 用完整文本覆盖它，并结束流式状态
+ * - ``tool.call`` / ``tool.result`` 按 ``call_id`` 配对
+ * - ``approval.requested`` / ``approval.resolved`` 按 ``request_id`` 配对
+ */
+
+import type { RunEvent, ToolCallBrief } from "./types";
+
+export type Tone = "ok" | "warn" | "err" | "info";
+
+export interface ToolResultData {
+  ok: boolean;
+  output: string;
+  durationMs: number | null;
+}
+
+export type Block =
+  | { kind: "agent"; id: number; text: string; streaming: boolean }
+  | {
+      kind: "tool";
+      id: number;
+      callId: string | null;
+      name: string;
+      args: unknown;
+      result?: ToolResultData;
+    }
+  | {
+      kind: "approval";
+      id: number;
+      requestId: string;
+      reason: string;
+      calls: ToolCallBrief[];
+      resolved?: { decision: string; status: string };
+    }
+  | { kind: "ask"; id: number; requestId: string; question: string }
+  | { kind: "status"; id: number; text: string; tone: Tone }
+  | { kind: "fanout"; id: number; subtasks: string[] }
+  | {
+      kind: "worker";
+      id: number;
+      index: number;
+      title: string;
+      text: string;
+      meta: string;
+      stopped: boolean;
+    }
+  | {
+      kind: "teamPlan";
+      id: number;
+      round: number;
+      assignments: { role: string; brief: string }[];
+    }
+  | { kind: "teamReview"; id: number; round: number; verdict: string; feedback: string }
+  | { kind: "teamAccepted"; id: number; round: number; forced: boolean }
+  | { kind: "summary"; id: number; text: string; findings: number }
+  | { kind: "artifact"; id: number; path: string; artifactKind: string; diff: string }
+  | { kind: "failure"; id: number; text: string };
+
+export interface Budget {
+  step: number;
+  maxSteps: number;
+  tokensUsed: number;
+  maxTokens: number;
+}
+
+export interface Timeline {
+  blocks: Block[];
+  budget: Budget | null;
+}
+
+export function buildTimeline(events: RunEvent[]): Timeline {
+  const blocks: Block[] = [];
+  const byCallId = new Map<string, Block>();
+  const byRequestId = new Map<string, Block>();
+  let budget: Budget | null = null;
+  let streaming: Block | null = null;
+
+  const closeStream = () => {
+    streaming = null;
+  };
+
+  for (const event of events) {
+    const id = event.seq;
+
+    switch (event.type) {
+      case "msg.delta": {
+        if (streaming && streaming.kind === "agent") {
+          streaming.text += event.data.text;
+          break;
+        }
+        const block: Block = { kind: "agent", id, text: event.data.text, streaming: true };
+        blocks.push(block);
+        streaming = block;
+        break;
+      }
+
+      case "msg.completed": {
+        const text = event.data.text ?? "";
+        if (streaming && streaming.kind === "agent") {
+          if (text) streaming.text = text;
+          streaming.streaming = false;
+        } else if (text) {
+          blocks.push({ kind: "agent", id, text, streaming: false });
+        }
+        closeStream();
+        break;
+      }
+
+      case "tool.call": {
+        closeStream();
+        const block: Block = {
+          kind: "tool",
+          id,
+          callId: event.data.call_id,
+          name: event.data.name,
+          args: event.data.args,
+        };
+        blocks.push(block);
+        if (block.callId) byCallId.set(block.callId, block);
+        break;
+      }
+
+      case "tool.result": {
+        closeStream();
+        const target = event.data.call_id ? byCallId.get(event.data.call_id) : undefined;
+        const result: ToolResultData = {
+          ok: event.data.ok,
+          output: event.data.output,
+          durationMs: event.data.duration_ms,
+        };
+        if (target && target.kind === "tool") {
+          target.result = result;
+          // 结果到了就把卡片挪到末尾：不然它会停在调用时的位置，
+          // 排在后面的审批卡片看起来像是「先执行后审批」
+          blocks.splice(blocks.indexOf(target), 1);
+          blocks.push(target);
+        } else {
+          blocks.push({
+            kind: "tool",
+            id,
+            callId: event.data.call_id,
+            name: event.data.name,
+            args: {},
+            result,
+          });
+        }
+        break;
+      }
+
+      case "artifact.created": {
+        closeStream();
+        blocks.push({
+          kind: "artifact",
+          id,
+          path: event.data.path,
+          artifactKind: event.data.kind,
+          diff: event.data.diff,
+        });
+        break;
+      }
+
+      case "approval.requested": {
+        closeStream();
+        const block: Block = {
+          kind: "approval",
+          id,
+          requestId: event.data.request_id,
+          reason: event.data.reason,
+          calls: event.data.calls,
+        };
+        blocks.push(block);
+        byRequestId.set(block.requestId, block);
+        break;
+      }
+
+      case "approval.resolved": {
+        const requestId = event.data.request_id;
+        const target = requestId ? byRequestId.get(requestId) : undefined;
+        if (target && target.kind === "approval") {
+          target.resolved = { decision: event.data.decision, status: event.data.status };
+        } else {
+          blocks.push({
+            kind: "status",
+            id,
+            text: `审批已处理：${event.data.decision}`,
+            tone: event.data.decision === "approve" ? "ok" : "warn",
+          });
+        }
+        break;
+      }
+
+      case "ask.requested": {
+        closeStream();
+        blocks.push({
+          kind: "ask",
+          id,
+          requestId: event.data.request_id,
+          question: event.data.question,
+        });
+        break;
+      }
+
+      case "budget.updated": {
+        budget = {
+          step: event.data.step,
+          maxSteps: event.data.max_steps,
+          tokensUsed: event.data.tokens_used,
+          maxTokens: event.data.max_tokens,
+        };
+        break;
+      }
+
+      case "budget.exhausted": {
+        closeStream();
+        blocks.push({
+          kind: "status",
+          id,
+          text: event.data.reason ? `预算耗尽：${event.data.reason}` : "预算耗尽",
+          tone: "warn",
+        });
+        break;
+      }
+
+      case "fanout.planned": {
+        closeStream();
+        blocks.push({ kind: "fanout", id, subtasks: event.data.subtasks });
+        break;
+      }
+
+      case "worker.result": {
+        closeStream();
+        blocks.push({
+          kind: "worker",
+          id,
+          index: event.data.index,
+          title: event.data.subtask,
+          text: event.data.text,
+          meta: formatMs(event.data.duration_ms),
+          stopped: event.data.stopped ?? false,
+        });
+        break;
+      }
+
+      case "fanout.joined": {
+        closeStream();
+        blocks.push({
+          kind: "status",
+          id,
+          text: `└ 收齐 ${event.data.count} 路结论`,
+          tone: "info",
+        });
+        break;
+      }
+
+      case "team.planned": {
+        closeStream();
+        blocks.push({
+          kind: "teamPlan",
+          id,
+          round: event.data.round,
+          assignments: event.data.assignments,
+        });
+        break;
+      }
+
+      case "team.worker": {
+        closeStream();
+        const data = event.data;
+        blocks.push({
+          kind: "worker",
+          id,
+          index: data.index,
+          title: `${data.role}（第 ${data.round} 轮）`,
+          text: data.text,
+          meta: `steps=${data.steps} tools=${data.tools} ${formatMs(data.duration_ms)}`,
+          stopped: data.stopped,
+        });
+        break;
+      }
+
+      case "team.review": {
+        closeStream();
+        blocks.push({
+          kind: "teamReview",
+          id,
+          round: event.data.round,
+          verdict: event.data.verdict,
+          feedback: event.data.feedback,
+        });
+        break;
+      }
+
+      case "team.revise": {
+        closeStream();
+        blocks.push({
+          kind: "status",
+          id,
+          text: `↻ 再派 ${event.data.assignments.length} 份补充调研（第 ${event.data.round} 轮）`,
+          tone: "warn",
+        });
+        break;
+      }
+
+      case "team.accepted": {
+        closeStream();
+        blocks.push({
+          kind: "teamAccepted",
+          id,
+          round: event.data.round,
+          forced: event.data.forced,
+        });
+        break;
+      }
+
+      case "run.summary": {
+        closeStream();
+        blocks.push({
+          kind: "summary",
+          id,
+          text: event.data.text,
+          findings: event.data.findings,
+        });
+        break;
+      }
+
+      case "run.failed": {
+        closeStream();
+        const reason = event.data.error ?? event.data.reason ?? "未知原因";
+        blocks.push({ kind: "failure", id, text: reason });
+        break;
+      }
+
+      case "run.paused": {
+        closeStream();
+        blocks.push({ kind: "status", id, text: "— 已暂停，等你审批或回答 —", tone: "warn" });
+        break;
+      }
+
+      case "run.finished": {
+        closeStream();
+        blocks.push({ kind: "status", id, text: "— run 结束 —", tone: "ok" });
+        break;
+      }
+
+      // run.started / run.resumed / run.replayed / llm.* 不进时间线
+      default:
+        break;
+    }
+  }
+
+  return { blocks, budget };
+}
+
+function formatMs(value: number | null | undefined): string {
+  if (value == null) return "";
+  if (value < 1000) return `${Math.round(value)}ms`;
+  return `${(value / 1000).toFixed(1)}s`;
+}

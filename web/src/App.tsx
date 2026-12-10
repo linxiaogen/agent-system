@@ -1,0 +1,192 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { api } from "./api";
+import { buildTimeline } from "./blocks";
+import { Composer } from "./components/Composer";
+import { LoginForm } from "./components/LoginForm";
+import { RunList } from "./components/RunList";
+import { StatusBar } from "./components/StatusBar";
+import { Timeline } from "./components/Timeline";
+import type { RunMode, RunSummaryRow, Session } from "./types";
+import { useRunStream } from "./useRunStream";
+
+export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [runs, setRuns] = useState<RunSummaryRow[]>([]);
+  const [current, setCurrent] = useState<RunSummaryRow | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const currentRef = useRef<RunSummaryRow | null>(null);
+  currentRef.current = current;
+
+  const refreshRuns = useCallback(async () => {
+    try {
+      const payload = await api.runs();
+      setRuns(payload.runs);
+      // 只在"还没选"或"选的那条没了"时才自动选第一个，
+      // 否则后台刷新会把正在看的时间线重置掉
+      const selected = currentRef.current;
+      if (!selected && payload.runs[0]) {
+        setCurrent(payload.runs[0]);
+      } else if (selected && !payload.runs.some((row) => row.run_id === selected.run_id)) {
+        setCurrent(payload.runs[0] ?? null);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, []);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setSession(await api.session());
+      } catch {
+        setSession({ write_enabled: false, authenticated: false });
+      }
+      await refreshRuns();
+    })();
+  }, [refreshRuns]);
+
+  const follow = current?.status === "running" || current?.status === "waiting";
+
+  const stream = useRunStream(current?.run_id ?? null, {
+    follow,
+    nonce,
+    onTerminal: () => void refreshRuns(),
+  });
+
+  const timeline = useMemo(() => buildTimeline(stream.events), [stream.events]);
+
+  const canAct = Boolean(session?.authenticated) && current?.status === "waiting";
+
+  const resume = useCallback(
+    async (runId: string, body: Record<string, unknown>) => {
+      try {
+        await api.resume(runId, body);
+        // 续跑是新的子进程，事件追加到同一个日志——重新订阅才看得到后续
+        setCurrent((prev) => (prev ? { ...prev, status: "running" } : prev));
+        setNonce((value) => value + 1);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    },
+    [],
+  );
+
+  const create = useCallback(
+    async (body: { task: string; workspace: string | null; mode: RunMode; n: number | null }) => {
+      try {
+        const created = await api.create(body);
+        const placeholder: RunSummaryRow = {
+          run_id: created.run_id,
+          mode: created.mode,
+          task: body.task,
+          model: null,
+          workspace: body.workspace,
+          events: 0,
+          status: "running",
+          updated_at: new Date().toISOString(),
+        };
+        // 立刻同步 ref：紧接着的 refreshRuns 是异步的，别让它拿旧选中项把新的覆盖掉
+        currentRef.current = placeholder;
+        setCurrent(placeholder);
+        setNonce((value) => value + 1);
+        setError(null);
+        void refreshRuns();
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    },
+    [refreshRuns],
+  );
+
+  const cancel = useCallback(async () => {
+    const runId = currentRef.current?.run_id;
+    if (!runId) return;
+    try {
+      await api.cancel(runId);
+      void refreshRuns();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [refreshRuns]);
+
+  const showHistory = useCallback(async () => {
+    const runId = currentRef.current?.run_id;
+    if (!runId) return;
+    try {
+      const payload = await api.history(runId);
+      window.alert(
+        payload.snapshots
+          .map((snap) => `#${snap.index} step=${snap.step} 消息=${snap.messages}`)
+          .join("\n") || "没有快照",
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, []);
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex items-center gap-3 border-b border-line px-4 py-2">
+        <span className="text-[14px] font-semibold">agent-system</span>
+        <span className="rounded-full border border-line px-2 py-0.5 text-[11.5px] text-dim">
+          {session?.write_enabled ? (session.authenticated ? "可发起" : "回放（可写）") : "只读"}
+        </span>
+        <span className="text-[11.5px] text-dim">{runs.length} runs</span>
+
+        <div className="ml-auto flex items-center gap-2">
+          {error && <span className="text-[11.5px] text-err">{error}</span>}
+          {session?.authenticated ? (
+            <span className="text-[12px] text-ok">已登录</span>
+          ) : session?.write_enabled ? (
+            <LoginForm
+              onLogin={async (password) => {
+                await api.login(password);
+                setSession(await api.session());
+              }}
+            />
+          ) : null}
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        <aside className="w-[290px] shrink-0 border-r border-line">
+          <RunList runs={runs} currentRun={current?.run_id ?? null} onSelect={setCurrent} />
+        </aside>
+
+        <main className="flex min-w-0 flex-1 flex-col">
+          <StatusBar
+            run={current}
+            budget={timeline.budget}
+            connected={stream.connected}
+            retries={stream.retries}
+            ended={stream.ended}
+            onCancel={() => void cancel()}
+            onHistory={() => void showHistory()}
+          />
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <Timeline
+              blocks={timeline.blocks}
+              canAct={canAct}
+              onDecide={(decision) => {
+                const runId = currentRef.current?.run_id;
+                if (runId) void resume(runId, { [decision]: true });
+              }}
+              onAnswer={(text) => {
+                const runId = currentRef.current?.run_id;
+                if (runId) void resume(runId, { answer: text });
+              }}
+            />
+          </div>
+
+          <Composer
+            disabled={!session?.authenticated}
+            onCreate={create}
+          />
+        </main>
+      </div>
+    </div>
+  );
+}

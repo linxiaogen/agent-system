@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -146,7 +147,23 @@ def _ai(content: str):
 def test_index_is_served(logs: Path) -> None:
     response = client.get("/")
     assert response.status_code == 200
-    assert "只读回放" in response.text
+    assert 'id="root"' in response.text, "React 的挂载点没了"
+
+
+def test_frontend_assets_are_served(logs: Path) -> None:
+    """index.html 引用的 js/css 必须能取到，否则打开就是白屏。
+
+    这条同时兜住「改了前端忘了 build」——那时 index.html 还是旧壳，
+    引用的 hash 文件名已经不存在了。
+    """
+    page = client.get("/").text
+    assets = re.findall(r"/static/assets/[\w.\-]+", page)
+    assert assets, "index.html 里没有引用任何构建产物，可能忘了 npm run build"
+
+    for asset in assets:
+        response = client.get(asset)
+        assert response.status_code == 200, f"{asset} 取不到：{response.status_code}"
+        assert len(response.content) > 500, f"{asset} 内容太小，可能是空文件"
 
 
 def test_llm_prompts_are_filtered_by_default(logs: Path) -> None:
