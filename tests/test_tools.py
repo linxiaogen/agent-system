@@ -81,6 +81,23 @@ def test_list_files_skips_scratch_dirs(tmp_path: Path) -> None:
     assert "junk.txt" not in out, f".tmp/data 不该出现：{out}"
 
 
+def test_run_command_does_not_leak_secrets(tmp_path: Path, monkeypatch) -> None:
+    """`env` 一条命令就能把密钥读出来——子进程环境里不该有它。"""
+    monkeypatch.setenv("LLM_API_KEY", "not-a-real-key")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+
+    shell = _by_name(build_default_tools(str(workspace)), "run_command")
+    out = shell.invoke({
+        "command": (
+            'python -c "import os; '
+            "print(os.environ.get('LLM_API_KEY', 'ABSENT'))\""
+        )
+    })
+    assert "ABSENT" in out, out
+    assert "not-a-real-key" not in out
+
+
 def test_truncate_announces_cut() -> None:
     out = truncate("x" * 100, limit=10)
     assert out.startswith("x" * 10)

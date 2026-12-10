@@ -24,6 +24,10 @@ from server.tools.base import elapsed_ms, fail, truncate
 
 _OUTPUT_LIMIT = 8_000
 
+#: 不下发给子进程的变量：agent 能跑任意命令，一条 `env` 就能把密钥读出来再写进
+#: 总结里（审计发现的）。子进程不需要这些——调用 LLM 的是 agent 进程本身。
+_SECRET_ENV = ("LLM_API_KEY", "AGENT_WEB_PASSWORD")
+
 
 def build_shell_tools(workspace: str, default_timeout: int = 120) -> list[BaseTool]:
     root = Path(workspace).resolve()
@@ -44,6 +48,8 @@ def build_shell_tools(workspace: str, default_timeout: int = 120) -> list[BaseTo
         # 让 agent 的 shell 用「和 agent 自己同一个解释器」：否则 venv 里的
         # pytest / 依赖在子进程中看不见，会得到莫名其妙的 ModuleNotFoundError。
         env = os.environ.copy()
+        for name in _SECRET_ENV:
+            env.pop(name, None)
         env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
         env.setdefault("PYTHONIOENCODING", "utf-8")
         try:

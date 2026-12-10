@@ -7,16 +7,33 @@
 from __future__ import annotations
 
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+#: run_id 会直接变成文件名（data/logs/<run_id>.jsonl、data/weblogs/<run_id>.out），
+#: 所以必须是白名单字符。允许 "." 是为了兼容历史 id，但显式禁掉 ".."。
+_RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
 def new_run_id() -> str:
     """短、可读、可排序的 run id。它同时用作 LangGraph 的 ``thread_id``。"""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     return f"{stamp}-{uuid.uuid4().hex[:6]}"
+
+
+def is_valid_run_id(run_id: str | None) -> bool:
+    """run_id 是否安全可用作文件名。
+
+    真机上出过事故：``POST /api/runs/{run_id}/resume`` 的 run_id 直接来自 URL，
+    Windows 上 ``%5C``（反斜杠）能过路由匹配，于是
+    ``data/weblogs/..\\..\\.tmp\\x.out`` 可以写到工作目录之外。这里做白名单校验。
+    """
+    if not run_id or ".." in run_id:
+        return False
+    return bool(_RUN_ID_RE.fullmatch(run_id))
 
 
 def dump_message(message: Any) -> dict:

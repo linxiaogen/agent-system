@@ -14,6 +14,8 @@ import os
 from pathlib import Path
 from typing import Any, Iterator
 
+from server.obs import is_valid_run_id
+
 #: 大文件只读尾部这么多字节来判断状态，避免为了列个表把几十 MB 的 prompt 全读进来
 _TAIL_BYTES = 64 * 1024
 
@@ -27,6 +29,9 @@ def db_path() -> Path:
 
 
 def event_path(run_id: str) -> Path:
+    # run_id 会拼进文件路径，先过白名单（详见 server.obs.is_valid_run_id）
+    if not is_valid_run_id(run_id):
+        raise ValueError(f"非法 run_id：{run_id!r}")
     return log_dir() / f"{run_id}.jsonl"
 
 

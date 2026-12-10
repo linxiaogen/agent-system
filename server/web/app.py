@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from server.obs import new_run_id
+from server.obs import is_valid_run_id, new_run_id
 from server.store.checkpoints import list_history, open_checkpointer
 from server.web import auth, runner
 from server.web import runs as runstore
@@ -42,6 +42,17 @@ app = FastAPI(
 # --------------------------------------------------------------------------- #
 # 读取接口
 # --------------------------------------------------------------------------- #
+def _checked(run_id: str) -> str:
+    """run_id 直接来自 URL，会拼进文件路径——先过白名单。
+
+    真机事故：Windows 上 ``%5C`` 能过路由匹配，``..\\..\\.tmp\\x`` 会被写到
+    ``data/weblogs`` 之外。这里统一挡掉，顺便对外只说「没有这个 run」。
+    """
+    if not is_valid_run_id(run_id):
+        raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
+    return run_id
+
+
 @app.get("/api/runs")
 def api_runs() -> dict[str, Any]:
     """最近的 run 列表（新的在前）。"""
@@ -51,6 +62,7 @@ def api_runs() -> dict[str, Any]:
 
 @app.get("/api/runs/{run_id}")
 def api_run(run_id: str) -> dict[str, Any]:
+    _checked(run_id)
     path = runstore.event_path(run_id)
     if path.exists():
         return runstore.summarise(path)
@@ -73,6 +85,7 @@ def api_run(run_id: str) -> dict[str, Any]:
 @app.get("/api/runs/{run_id}/history")
 async def api_history(run_id: str) -> dict[str, Any]:
     """快照列表：M5 的时间旅行数据源（第几步、消息数、checkpoint）。"""
+    _checked(run_id)
     if not runstore.event_path(run_id).exists():
         raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
 
@@ -131,6 +144,7 @@ async def api_events(
     - ``debug=1`` 时连 llm.* 一起推（排查用，注意里面有 prompt 原文）
     - 带 ``Last-Event-ID`` 头则从该事件之后续传
     """
+    _checked(run_id)
     # 刚起的 run 日志可能还没落盘，这时也给它开绿灯（follow 会等它写出来）
     if not runstore.event_path(run_id).exists() and not runner.is_known(run_id):
         raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
@@ -239,6 +253,10 @@ def api_create_run(body: RunRequest) -> dict[str, Any]:
 
 @app.post("/api/runs/{run_id}/resume", dependencies=[Depends(auth.require)])
 def api_resume_run(run_id: str, body: ResumeRequest) -> dict[str, Any]:
+    _checked(run_id)
+    # 不存在的 run_id 也拒绝：否则登录用户能无限起子进程（真机审计指出的）
+    if not runstore.event_path(run_id).exists():
+        raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
     if runner.is_running(run_id) and not runner.wait(run_id, timeout=3.0):
         raise HTTPException(status_code=409, detail="这个 run 还在跑，等它停下来")
     if sum([body.approve, body.deny, body.answer is not None]) != 1:
@@ -255,6 +273,7 @@ def api_resume_run(run_id: str, body: ResumeRequest) -> dict[str, Any]:
 
 @app.post("/api/runs/{run_id}/cancel", dependencies=[Depends(auth.require)])
 def api_cancel_run(run_id: str) -> dict[str, Any]:
+    _checked(run_id)
     if not runner.cancel(run_id):
         raise HTTPException(status_code=409, detail="这个 run 不在运行中")
     return {"cancelled": True, "run_id": run_id}

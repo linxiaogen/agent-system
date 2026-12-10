@@ -117,13 +117,55 @@ def test_workspace_must_stay_under_root(
 
 
 def test_resume_needs_exactly_one_decision(
-    client: TestClient, with_password: None
+    client: TestClient, with_password: None, monkeypatch, tmp_path: Path
 ) -> None:
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    (log_dir / "r1.jsonl").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setenv("AGENT_LOG_DIR", str(log_dir))
     client.post("/api/auth/login", json={"password": PASSWORD})
+
     both = client.post("/api/runs/r1/resume", json={"approve": True, "deny": True})
-    assert both.status_code in {400, 409}
+    assert both.status_code == 400
     neither = client.post("/api/runs/r1/resume", json={})
-    assert neither.status_code in {400, 409}
+    assert neither.status_code == 400
+
+
+def test_run_id_traversal_is_blocked(
+    client: TestClient, with_password: None, monkeypatch, tmp_path: Path
+) -> None:
+    """真机事故：Windows 上 %5C 能过路由，run_id 被拼进日志路径造成任意写。
+
+    修法是白名单校验；这里确认穿越请求被挡在门外，且没有文件被写出去。
+    """
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    monkeypatch.setenv("AGENT_LOG_DIR", str(log_dir))
+    monkeypatch.setenv("AGENT_WORKSPACE_ROOT", str(tmp_path))
+    client.post("/api/auth/login", json={"password": PASSWORD})
+
+    evil = "..%5C..%5Cpwned"
+    for method, path in (
+        ("post", f"/api/runs/{evil}/resume"),
+        ("post", f"/api/runs/{evil}/cancel"),
+        ("get", f"/api/runs/{evil}"),
+        ("get", f"/api/runs/{evil}/events"),
+        ("get", f"/api/runs/{evil}/history"),
+    ):
+        response = getattr(client, method)(path, **({"json": {"approve": True}} if method == "post" else {}))
+        assert response.status_code == 404, f"{method} {path} -> {response.status_code}"
+
+    assert not (tmp_path.parent / "pwned.resume.out").exists()
+    assert not (tmp_path / "pwned.resume.out").exists()
+
+
+def test_valid_run_id_rules() -> None:
+    from server.obs import is_valid_run_id
+
+    assert is_valid_run_id("20261210-035004-712b43")
+    assert is_valid_run_id("abc_1.2-3")
+    for bad in ("", None, "..", "../x", "a/b", "a\\b", "..\\..\\x", "x" * 65):
+        assert not is_valid_run_id(bad), bad
 
 
 def test_cancel_running_elsewhere_is_409(client: TestClient, with_password: None) -> None:

@@ -20,6 +20,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from server.obs import is_valid_run_id
+
 #: 仓库根：CLI 用 ``python -m cli.main`` 起，cwd 必须是这里（data/ 是相对路径）
 ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = Path("data/weblogs")
@@ -57,6 +59,10 @@ def resolve_workspace(raw: str | None) -> Path:
 
 
 def _spawn(run_id: str, argv: list[str], kind: str) -> Handle:
+    # 第二道闸：run_id 会拼进日志路径，即便调用方漏了校验，这里也不允许穿越
+    if not is_valid_run_id(run_id):
+        raise ValueError(f"非法 run_id：{run_id!r}")
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     log_path = OUT_DIR / f"{run_id}.{kind}.out"
     # 文件句柄交给子进程持有；每 run 一个，进程结束由 OS 回收
