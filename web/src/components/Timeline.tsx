@@ -42,7 +42,7 @@ export function Timeline({ blocks, canAct, onDecide, onAnswer }: Props) {
   }
 
   return (
-    <div className="px-5 py-4">
+    <div className="mx-auto w-full max-w-[1120px] px-5 py-4">
       <div className="space-y-2.5">
         {blocks.map((block) => (
           <div key={block.id} className="block-enter">

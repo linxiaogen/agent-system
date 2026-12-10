@@ -32,7 +32,10 @@ function inline(text: string): ReactNode[] {
 }
 
 const isTableRow = (line: string) => line.trim().startsWith("|") && line.trim().endsWith("|");
-const isSeparator = (line: string) => /^\|[\s:-|]+\|$/.test(line.trim());
+
+// 注意字符类里 `-` 必须放最后：写成 [\s:-|] 会被解析成「: 到 |」的范围，
+// 而 '-' 是 0x2D、在 ':'(0x3A) 之前，于是连字符匹配不到，表格分隔行永远识别失败。
+const isSeparator = (line: string) => /^\|[\s:|-]+\|$/.test(line.trim());
 const cells = (line: string) =>
   line
     .trim()
@@ -83,24 +86,26 @@ function parseBlocks(text: string): ReactNode[] {
       }
       i -= 1; // 外层循环还会 i++，退回一格
       out.push(
-        <table key={key++}>
-          <thead>
-            <tr>
-              {header.map((cell, index) => (
-                <th key={index}>{inline(cell)}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, rowIndex) => (
-              <tr key={rowIndex}>
-                {row.map((cell, cellIndex) => (
-                  <td key={cellIndex}>{inline(cell)}</td>
+        <div key={key++} className="overflow-x-auto">
+          <table>
+            <thead>
+              <tr>
+                {header.map((cell, index) => (
+                  <th key={index}>{inline(cell)}</th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>,
+            </thead>
+            <tbody>
+              {rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {row.map((cell, cellIndex) => (
+                    <td key={cellIndex}>{inline(cell)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
       );
       continue;
     }

@@ -75,8 +75,10 @@ export function HistoryPanel({ runId, onClose }: Props) {
             <div key={snapshot.index} className="border-b border-line px-3 py-2">
               <div className="flex items-center gap-2 text-[12px]">
                 <span className="text-text">#{snapshot.index}</span>
-                <span className="text-dim">step {snapshot.step ?? "?"}</span>
-                <span className="text-dim">{snapshot.messages} 条消息</span>
+                <span className="tnum text-dim">
+                  {snapshot.step != null && snapshot.step >= 0 ? `step ${snapshot.step}` : "起点"}
+                </span>
+                <span className="tnum text-dim">{snapshot.messages} 条消息</span>
                 {snapshot.results > 0 && (
                   <span className="text-dim">{snapshot.results} 份结论</span>
                 )}
