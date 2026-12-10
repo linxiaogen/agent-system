@@ -173,6 +173,7 @@ npm run dev          # 开发模式：5173，/api 自动代理到 8000，支持�
 
 # 无头截图（用本机已装的 Chrome/Edge，不下载浏览器）
 npm run shot -- --login agent-demo --out ../.tmp/shots/app.png
+npm run shot -- --theme light --out ../.tmp/shots/light.png
 npm run shot -- --click "接着聊" --out ../.tmp/shots/chatin.png
 ```
 
@@ -188,6 +189,10 @@ npm run shot -- --click "接着聊" --out ../.tmp/shots/chatin.png
 底部只有**一个输入框**，它显示什么由上下文决定：没选中任何 run 时是"发起新任务"
 （可挑 run / fanout / team 和工作区）；选中一条已结束的 `run` 时变成"接着聊"——
 复用同一个 thread，历史接着算。点右上角「＋ 新对话」或输入框旁的 ✕ 回到新任务。
+
+深色 / 浅色主题在右上角切换（`☾` / `☀`），选择记在 localStorage，首屏跟随系统偏好。
+配色全部走 CSS 变量（`web/src/styles.css` 的 `@theme` 与 `[data-theme="light"]`），
+组件里没有写死的颜色。
 
 **默认只读；配了口令才可写。** 不配 `AGENT_WEB_PASSWORD` 时写接口整体关闭（403）：
 

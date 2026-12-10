@@ -70,7 +70,7 @@ export function ContinueBox({ runId, onSend, onExit }: Props) {
         <button
           type="submit"
           disabled={sending}
-          className="shrink-0 rounded-md bg-accent px-4 py-1.5 text-[12.5px] font-medium text-[#08111d] shadow-[0_0_18px_rgba(90,162,255,0.22)] transition-all hover:brightness-110 disabled:opacity-50"
+          className="shrink-0 rounded-md bg-accent px-4 py-1.5 text-[12.5px] font-medium text-on-accent shadow-[0_0_18px_color-mix(in_srgb,var(--color-accent)_28%,transparent)] transition-all hover:brightness-110 disabled:opacity-50"
         >
           {sending ? "发送中…" : "发送"}
         </button>

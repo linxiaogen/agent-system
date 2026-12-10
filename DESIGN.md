@@ -227,6 +227,9 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 "接着聊"（复用同一个 thread）。历史快照面板暂时下线——`GET /api/runs/{id}/history`
 和 `agent history` 都还在，需要时再挂回界面。
 
+主题：深色 / 浅色两套，颜色全走 CSS 变量（`@theme` + `:root[data-theme="light"]`
+覆盖），组件里不写死色值。首屏由 `index.html` 的内联脚本先定主题，避免闪白。
+
 承诺的三条，实现情况：
 
 | 承诺 | 实现 |

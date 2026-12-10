@@ -70,6 +70,16 @@ try {
   const page = await browser.newPage();
   await page.setViewport({ width, height, deviceScaleFactor: 1 });
 
+  if (args.theme) {
+    await page.evaluateOnNewDocument((theme) => {
+      try {
+        localStorage.setItem("theme", theme);
+      } catch {
+        /* 隐私模式下 localStorage 可能不可用，忽略 */
+      }
+    }, String(args.theme));
+  }
+
   const problems = [];
   page.on("console", (message) => {
     if (message.type() === "error") problems.push(`console.error: ${message.text()}`);

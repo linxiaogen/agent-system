@@ -9,6 +9,7 @@ import { ContinueBox } from "./components/ContinueBox";
 import { LoginForm } from "./components/LoginForm";
 import { RunList } from "./components/RunList";
 import { StatusBar } from "./components/StatusBar";
+import { ThemeToggle } from "./components/ThemeToggle";
 import { Timeline } from "./components/Timeline";
 import type { RunMode, RunSummaryRow, Session } from "./types";
 import { useRunStream } from "./useRunStream";
@@ -192,7 +193,7 @@ export default function App() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
-        <span className="grid h-6 w-6 place-items-center rounded-md bg-gradient-to-br from-[#6cb0ff] to-[#3a6fd0] text-[11px] font-bold text-[#07111d] shadow-[0_0_14px_rgba(90,162,255,0.35)]">
+        <span className="grid h-6 w-6 place-items-center rounded-md bg-gradient-to-br from-brand-from to-brand-to text-[11px] font-bold text-brand-ink shadow-[0_0_14px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]">
           A
         </span>
         <span className="text-[13.5px] font-semibold tracking-tight">agent-system</span>
@@ -216,6 +217,7 @@ export default function App() {
               {error}
             </span>
           )}
+          <ThemeToggle />
           {session?.authenticated ? (
             <span className="flex items-center gap-1.5 text-[11.5px] text-ok">
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-ok" />

@@ -6,6 +6,7 @@
    其余全靠层级（panel / panel2 / line）拉开，避免满屏彩色。
 --------------------------------------------------------------------------- */
 @theme {
+  /* ---- 深色（默认） ---- */
   --color-bg: #0a0d12;
   --color-panel: #10151c;
   --color-panel2: #151c25;
@@ -17,6 +18,45 @@
   --color-ok: #3fb950;
   --color-warn: #d29922;
   --color-err: #f85149;
+
+  /* ---- 语义色：两套主题都要用，别在组件里写死 hex ---- */
+  --color-code: #0b1017;
+  --color-glow: #121b26;
+  --color-scrim: rgb(0 0 0 / 0.3);
+  --color-on-accent: #08111d;
+  --color-heading: #eaf0f7;
+  --color-strong: #f0f5fb;
+  --color-brand-from: #6cb0ff;
+  --color-brand-to: #3a6fd0;
+  --color-brand-ink: #07111d;
+  --color-scroll: #26313d;
+}
+
+/* 浅色：只覆盖变量。Tailwind v4 的工具类引用的是 var(--color-*)，
+   所以这里一改，整站跟着变，组件代码一行不用动。 */
+:root[data-theme="light"] {
+  --color-bg: #f6f8fb;
+  --color-panel: #ffffff;
+  --color-panel2: #eef2f7;
+  --color-line: #dce3ec;
+  --color-line-soft: #e9eef5;
+  --color-text: #202b36;
+  --color-dim: #64717f;
+  --color-accent: #2563eb;
+  --color-ok: #16803c;
+  --color-warn: #b45309;
+  --color-err: #d92d20;
+
+  --color-code: #f2f5f9;
+  --color-glow: #e9eff8;
+  --color-scrim: rgb(15 23 42 / 0.22);
+  --color-on-accent: #ffffff;
+  --color-heading: #16202a;
+  --color-strong: #0f1720;
+  --color-brand-from: #2563eb;
+  --color-brand-to: #1d4ed8;
+  --color-brand-ink: #ffffff;
+  --color-scroll: #c3ccd8;
 }
 
 html,
@@ -28,7 +68,7 @@ body,
 body {
   margin: 0;
   background:
-    radial-gradient(1100px 520px at 50% -8%, #121b26 0%, transparent 62%),
+    radial-gradient(1100px 520px at 50% -8%, var(--color-glow) 0%, transparent 62%),
     var(--color-bg);
   color: var(--color-text);
   font:
@@ -46,7 +86,7 @@ body {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #26313d transparent;
+  scrollbar-color: var(--color-scroll) transparent;
 }
 
 :focus-visible {
@@ -166,7 +206,7 @@ body {
   font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.01em;
-  color: #eaf0f7;
+  color: var(--color-heading);
 }
 .md h3:first-child {
   margin-top: 0;
@@ -195,11 +235,11 @@ body {
   color: var(--color-dim);
 }
 .md strong {
-  color: #f0f5fb;
+  color: var(--color-strong);
   font-weight: 600;
 }
 .md code {
-  background: #0b1017;
+  background: var(--color-code);
   border: 1px solid var(--color-line-soft);
   padding: 0.5px 5px;
   border-radius: 5px;
@@ -207,7 +247,7 @@ body {
   font-size: 11.5px;
 }
 .md pre {
-  background: #0b1017;
+  background: var(--color-code);
   border: 1px solid var(--color-line-soft);
   padding: 10px 12px;
   border-radius: 8px;
@@ -242,7 +282,7 @@ body {
 .md th {
   background: var(--color-panel2);
   font-weight: 600;
-  color: #e6edf5;
+  color: var(--color-heading);
   /* 表头不换行，列不会被压成"一个字一行" */
   white-space: nowrap;
 }

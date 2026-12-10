@@ -108,7 +108,7 @@ export function Composer({ disabled, focusToken = 0, onCreate }: Props) {
         <button
           type="submit"
           disabled={busy}
-          className="rounded-md bg-accent px-4 py-1.5 text-[12.5px] font-medium text-[#08111d] shadow-[0_0_18px_rgba(90,162,255,0.22)] transition-all hover:brightness-110 disabled:opacity-50"
+          className="rounded-md bg-accent px-4 py-1.5 text-[12.5px] font-medium text-on-accent shadow-[0_0_18px_color-mix(in_srgb,var(--color-accent)_28%,transparent)] transition-all hover:brightness-110 disabled:opacity-50"
         >
           {busy ? "发起中…" : "发起"}
         </button>
