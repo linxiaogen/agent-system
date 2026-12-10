@@ -13,6 +13,8 @@ interface Props {
   waiting?: boolean;
   /** 关掉就看"对话"：隐藏工具调用卡片 */
   showTools?: boolean;
+  /** 有选中的 run（但可能还没收到任何事件——刚发起的那几秒） */
+  hasRun?: boolean;
   onDecide: (decision: "approve" | "deny") => void;
   onAnswer: (text: string) => void;
   /** 失败后重跑（同一个任务/模式，新开一个 run） */
@@ -44,11 +46,27 @@ export function Timeline({
   canAct,
   waiting = false,
   showTools = true,
+  hasRun = false,
   onDecide,
   onAnswer,
   onRetry,
 }: Props) {
   if (blocks.length === 0) {
+    // 选了 run 但还没有事件：刚发起的那几秒（模型首字要等），
+    // 不能显示"左边选一个 run"——那会让人以为没生效
+    if (hasRun) {
+      // 不用 h-full：上面还有任务卡，撑满高度会把它顶出可视区
+      return (
+        <div className="flex flex-col items-center justify-center gap-3 py-20">
+          <span className="dot-live inline-block h-2 w-2 rounded-full bg-accent" />
+          <div className="text-[13px] text-text/70">已发起，等 agent 的第一次响应…</div>
+          <div className="text-[11.5px] text-dim/70">
+            日志一写出来这里就开始回放，通常在几秒内
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3">
         <div className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-panel2 text-[16px] text-dim">

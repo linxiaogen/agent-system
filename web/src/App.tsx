@@ -82,19 +82,30 @@ export default function App() {
   }, []);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
+  /** 刚创建、日志还没落盘的 run：先挂在列表上，等后端列出来再换成真行 */
+  const pendingRef = useRef<RunSummaryRow[]>([]);
 
   const refreshRuns = useCallback(async () => {
     try {
       const payload = await api.runs();
-      setRuns(payload.runs);
+      const listed = new Set(payload.runs.map((row) => row.run_id));
+      // 后端已经列出来的就不再算 pending；超过 2 分钟还列不出来说明子进程没起来
+      const now = Date.now();
+      pendingRef.current = pendingRef.current.filter(
+        (row) =>
+          !listed.has(row.run_id) && now - Date.parse(row.updated_at ?? "") < 120_000,
+      );
+      const merged = [...pendingRef.current, ...payload.runs];
+      setRuns(merged);
+
       // 首次加载选中最新一条（时间线不至于空着），但左栏分组保持收起；
-      // 选中的那条消失时清空
+      // 选中的那条消失时清空——注意要在合并后的列表里找，否则刚创建的 run
+      // 会因为"日志还没写出来"被误判成已删除，界面直接空掉（真踩过）
       const selected = currentRef.current;
-      const firstVisible = payload.runs.find((row) => !archivedRef.current.includes(row.run_id));
-      if (!selected && firstVisible) {
-        setCurrent(firstVisible);
+      if (!selected && merged[0]) {
+        setCurrent(merged[0]);
       } else if (selected) {
-        const row = payload.runs.find((item) => item.run_id === selected.run_id);
+        const row = merged.find((item) => item.run_id === selected.run_id);
         if (!row) {
           setCurrent(null);
         } else if (
@@ -102,7 +113,6 @@ export default function App() {
           row.events !== selected.events ||
           row.updated_at !== selected.updated_at
         ) {
-          // 把选中项的 status/事件数同步过来，否则它会一直停在选中那一刻的快照上
           setCurrent({ ...selected, ...row });
         }
       }
@@ -241,6 +251,13 @@ export default function App() {
         // 立刻同步 ref：紧接着的 refreshRuns 是异步的，别让它拿旧选中项把新的覆盖掉
         currentRef.current = placeholder;
         setCurrent(placeholder);
+        // 新 run 的日志要等 CLI 起来才写出来，这期间后端列表里还没有它；
+        // 先挂进 pending，否则 refreshRuns 会以为"选中的 run 没了"把界面清空
+        pendingRef.current = [placeholder, ...pendingRef.current];
+        setRuns((prev) => [
+          placeholder,
+          ...prev.filter((row) => row.run_id !== created.run_id),
+        ]);
         setNonce((value) => value + 1);
         setExpandSignal((value) => value + 1);
         setError(null);
@@ -446,6 +463,7 @@ export default function App() {
                 canAct={canAct}
                 waiting={liveStatus === "waiting"}
                 showTools={showTools}
+                hasRun={Boolean(current)}
                 onRetry={retry}
                 onDecide={(decision) => {
                   const runId = currentRef.current?.run_id;
