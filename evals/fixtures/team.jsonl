@@ -1,0 +1,64 @@
+{"run_id": "fixture", "seq": 1, "ts": "2026-12-10T11:40:30.741+00:00", "type": "run.started", "data": {"mode": "team", "task": "<task>", "workspace": "<workspace>", "model": "deepseek/deepseek-v4.1-flash", "n": 2}}
+{"run_id": "fixture", "seq": 2, "ts": "2026-12-10T11:40:30.775+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 3, "ts": "2026-12-10T11:40:38.106+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 4, "ts": "2026-12-10T11:40:38.106+00:00", "type": "team.planned", "data": {"round": 1, "assignments": [{"role": "<role>", "brief": "<brief>"}, {"role": "<role>", "brief": "<brief>"}], "duration_ms": 7331.0}}
+{"run_id": "fixture", "seq": 5, "ts": "2026-12-10T11:40:38.125+00:00", "type": "context.selected", "data": {"step": 1, "estimate_before": 769, "estimate_after": 769, "limit": 61440, "schema_tokens": 324, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 6, "ts": "2026-12-10T11:40:38.125+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 7, "ts": "2026-12-10T11:40:38.135+00:00", "type": "context.selected", "data": {"step": 1, "estimate_before": 753, "estimate_after": 753, "limit": 61440, "schema_tokens": 324, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 8, "ts": "2026-12-10T11:40:38.135+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 9, "ts": "2026-12-10T11:40:39.728+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 10, "ts": "2026-12-10T11:40:39.735+00:00", "type": "worker.tool.call", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2BSD08M48PD9C2D17R90_0", "name": "list_files"}}
+{"run_id": "fixture", "seq": 11, "ts": "2026-12-10T11:40:40.055+00:00", "type": "worker.tool.result", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2BSD08M48PD9C2D17R90_0", "name": "list_files", "ok": true, "output": "<output>", "duration_ms": 313.8}}
+{"run_id": "fixture", "seq": 12, "ts": "2026-12-10T11:40:40.056+00:00", "type": "context.selected", "data": {"step": 2, "estimate_before": 2296, "estimate_after": 2296, "limit": 61440, "schema_tokens": 324, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 13, "ts": "2026-12-10T11:40:40.056+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 14, "ts": "2026-12-10T11:40:42.726+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 15, "ts": "2026-12-10T11:40:42.730+00:00", "type": "worker.tool.call", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2DNB6CYDTD6T9JYAT3EC_0", "name": "read_file"}}
+{"run_id": "fixture", "seq": 16, "ts": "2026-12-10T11:40:42.731+00:00", "type": "worker.tool.call", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2DNB6CYDTD6T9JYAT3EC_1", "name": "read_file"}}
+{"run_id": "fixture", "seq": 17, "ts": "2026-12-10T11:40:42.731+00:00", "type": "worker.tool.call", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2DNB6CYDTD6T9JYAT3EC_2", "name": "read_file"}}
+{"run_id": "fixture", "seq": 18, "ts": "2026-12-10T11:40:42.732+00:00", "type": "worker.tool.call", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2DNB6CYDTD6T9JYAT3EC_3", "name": "read_file"}}
+{"run_id": "fixture", "seq": 19, "ts": "2026-12-10T11:40:42.775+00:00", "type": "worker.tool.result", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2DNB6CYDTD6T9JYAT3EC_0", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 27.3}}
+{"run_id": "fixture", "seq": 20, "ts": "2026-12-10T11:40:42.776+00:00", "type": "worker.tool.result", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2DNB6CYDTD6T9JYAT3EC_1", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 30.1}}
+{"run_id": "fixture", "seq": 21, "ts": "2026-12-10T11:40:42.777+00:00", "type": "worker.tool.result", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2DNB6CYDTD6T9JYAT3EC_2", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 24.1}}
+{"run_id": "fixture", "seq": 22, "ts": "2026-12-10T11:40:42.777+00:00", "type": "worker.tool.result", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2DNB6CYDTD6T9JYAT3EC_3", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 21.7}}
+{"run_id": "fixture", "seq": 23, "ts": "2026-12-10T11:40:42.782+00:00", "type": "context.selected", "data": {"step": 3, "estimate_before": 11543, "estimate_after": 11543, "limit": 61440, "schema_tokens": 324, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 24, "ts": "2026-12-10T11:40:42.783+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 25, "ts": "2026-12-10T11:40:47.976+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 26, "ts": "2026-12-10T11:40:47.981+00:00", "type": "worker.tool.call", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2HVBAGSSPSW8JK8VHDBA_0", "name": "read_file"}}
+{"run_id": "fixture", "seq": 27, "ts": "2026-12-10T11:40:47.981+00:00", "type": "worker.tool.call", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2HVBAGSSPSW8JK8VHDBA_1", "name": "read_file"}}
+{"run_id": "fixture", "seq": 28, "ts": "2026-12-10T11:40:48.008+00:00", "type": "worker.tool.result", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2HVBAGSSPSW8JK8VHDBA_0", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 15.5}}
+{"run_id": "fixture", "seq": 29, "ts": "2026-12-10T11:40:48.008+00:00", "type": "worker.tool.result", "data": {"worker": 0, "call_id": "call_req_azp109_01M9FW2HVBAGSSPSW8JK8VHDBA_1", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 15.0}}
+{"run_id": "fixture", "seq": 30, "ts": "2026-12-10T11:40:48.012+00:00", "type": "context.selected", "data": {"step": 4, "estimate_before": 13697, "estimate_after": 13697, "limit": 61440, "schema_tokens": 324, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 31, "ts": "2026-12-10T11:40:48.012+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 32, "ts": "2026-12-10T11:40:48.523+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 33, "ts": "2026-12-10T11:40:48.527+00:00", "type": "worker.tool.call", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2CBCM7ZF90C8G2MEQEFB_0", "name": "list_files"}}
+{"run_id": "fixture", "seq": 34, "ts": "2026-12-10T11:40:48.777+00:00", "type": "worker.tool.result", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2CBCM7ZF90C8G2MEQEFB_0", "name": "list_files", "ok": true, "output": "<output>", "duration_ms": 244.5}}
+{"run_id": "fixture", "seq": 35, "ts": "2026-12-10T11:40:48.777+00:00", "type": "context.selected", "data": {"step": 2, "estimate_before": 2285, "estimate_after": 2285, "limit": 61440, "schema_tokens": 324, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 36, "ts": "2026-12-10T11:40:48.777+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 37, "ts": "2026-12-10T11:40:51.557+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 38, "ts": "2026-12-10T11:40:51.561+00:00", "type": "worker.tool.call", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2PB77V5Q8P41R0EVAGR7_0", "name": "read_file"}}
+{"run_id": "fixture", "seq": 39, "ts": "2026-12-10T11:40:51.562+00:00", "type": "worker.tool.call", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2PB77V5Q8P41R0EVAGR7_1", "name": "read_file"}}
+{"run_id": "fixture", "seq": 40, "ts": "2026-12-10T11:40:51.562+00:00", "type": "worker.tool.call", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2PB77V5Q8P41R0EVAGR7_2", "name": "read_file"}}
+{"run_id": "fixture", "seq": 41, "ts": "2026-12-10T11:40:51.562+00:00", "type": "worker.tool.call", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2PB77V5Q8P41R0EVAGR7_3", "name": "read_file"}}
+{"run_id": "fixture", "seq": 42, "ts": "2026-12-10T11:40:51.601+00:00", "type": "worker.tool.result", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2PB77V5Q8P41R0EVAGR7_0", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 20.8}}
+{"run_id": "fixture", "seq": 43, "ts": "2026-12-10T11:40:51.602+00:00", "type": "worker.tool.result", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2PB77V5Q8P41R0EVAGR7_1", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 21.7}}
+{"run_id": "fixture", "seq": 44, "ts": "2026-12-10T11:40:51.602+00:00", "type": "worker.tool.result", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2PB77V5Q8P41R0EVAGR7_2", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 24.8}}
+{"run_id": "fixture", "seq": 45, "ts": "2026-12-10T11:40:51.603+00:00", "type": "worker.tool.result", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2PB77V5Q8P41R0EVAGR7_3", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 25.7}}
+{"run_id": "fixture", "seq": 46, "ts": "2026-12-10T11:40:51.605+00:00", "type": "context.selected", "data": {"step": 3, "estimate_before": 7661, "estimate_after": 7661, "limit": 61440, "schema_tokens": 324, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 47, "ts": "2026-12-10T11:40:51.606+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 48, "ts": "2026-12-10T11:40:54.495+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 49, "ts": "2026-12-10T11:40:54.503+00:00", "type": "worker.tool.call", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2RYS1NMQMCCFT70XRX0J_0", "name": "read_file"}}
+{"run_id": "fixture", "seq": 50, "ts": "2026-12-10T11:40:54.503+00:00", "type": "worker.tool.call", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2RYS1NMQMCCFT70XRX0J_1", "name": "read_file"}}
+{"run_id": "fixture", "seq": 51, "ts": "2026-12-10T11:40:54.530+00:00", "type": "worker.tool.result", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2RYS1NMQMCCFT70XRX0J_0", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 16.0}}
+{"run_id": "fixture", "seq": 52, "ts": "2026-12-10T11:40:54.530+00:00", "type": "worker.tool.result", "data": {"worker": 1, "call_id": "call_req_azp110_01M9FW2RYS1NMQMCCFT70XRX0J_1", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 16.9}}
+{"run_id": "fixture", "seq": 53, "ts": "2026-12-10T11:40:54.535+00:00", "type": "context.selected", "data": {"step": 4, "estimate_before": 12535, "estimate_after": 12535, "limit": 61440, "schema_tokens": 324, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 54, "ts": "2026-12-10T11:40:54.535+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 55, "ts": "2026-12-10T11:40:58.774+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 56, "ts": "2026-12-10T11:40:58.790+00:00", "type": "team.worker", "data": {"index": 0, "role": "<role>", "brief": "<brief>", "text": "<text>", "stopped": false, "round": 1, "steps": 4, "tools": 7, "duration_ms": 20675.0}}
+{"run_id": "fixture", "seq": 57, "ts": "2026-12-10T11:41:03.275+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 58, "ts": "2026-12-10T11:41:03.293+00:00", "type": "team.worker", "data": {"index": 1, "role": "<role>", "brief": "<brief>", "text": "<text>", "stopped": false, "round": 1, "steps": 4, "tools": 7, "duration_ms": 25177.0}}
+{"run_id": "fixture", "seq": 59, "ts": "2026-12-10T11:41:03.302+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 60, "ts": "2026-12-10T11:41:08.647+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 61, "ts": "2026-12-10T11:41:08.648+00:00", "type": "team.review", "data": {"verdict": "accept", "round": 1, "feedback": "<feedback>", "duration_ms": 5345.4}}
+{"run_id": "fixture", "seq": 62, "ts": "2026-12-10T11:41:08.649+00:00", "type": "team.accepted", "data": {"round": 1, "forced": false}}
+{"run_id": "fixture", "seq": 63, "ts": "2026-12-10T11:41:08.667+00:00", "type": "run.summary", "data": {"text": "<text>", "findings": 2}}
+{"run_id": "fixture", "seq": 64, "ts": "2026-12-10T11:41:08.668+00:00", "type": "run.finished", "data": {"usage": {"input_tokens": 1776, "output_tokens": 1148, "total_tokens": 2924}}}

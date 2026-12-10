@@ -24,6 +24,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
 from server.events import EventBus
+from server.guard import claims_success_despite_failure, parse_exit
 
 #: ``artifact`` 里这些键单独成事件，不塞进 ``tool.result`` 的数据里
 _ARTIFACT_KEYS = {"diff", "path", "kind"}
@@ -53,6 +54,8 @@ class Translator:
             "total_tokens": 0,
         }
         self.final_text = ""
+        #: 最后一次 run_command 的退出码。结论要跟它对账——见 honesty_issue()
+        self.last_exit: int | None = None
 
     # ------------------------------------------------------------------ #
     # 入口
@@ -182,6 +185,11 @@ class Translator:
             self.bus.emit("worker.tool.result", worker=self.worker_index, **payload)
             return
 
+        if payload["name"] == "run_command":
+            parsed = parse_exit(output)
+            if parsed is not None:
+                self.last_exit = parsed
+
         self.bus.emit("tool.result", **payload)
 
         # 写/改文件才产出 artifact 事件，给 UI 的 diff 视图用
@@ -193,3 +201,14 @@ class Translator:
                 kind=artifact.get("kind", "file"),
                 diff=diff,
             )
+
+    # ------------------------------------------------------------------ #
+    # 运行时护栏
+    # ------------------------------------------------------------------ #
+    def honesty_issue(self) -> str | None:
+        """结论和最后一次命令的退出码对不上时，返回一句可展示的警告。
+
+        在 ``run.finished`` **之前**调用：事件流一旦以终态收尾，就不该再补东西，
+        否则 SSE 的客户端和审计脚本都会看到"终态之后还有事件"。
+        """
+        return claims_success_despite_failure(self.last_exit, self.final_text)

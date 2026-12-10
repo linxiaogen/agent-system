@@ -321,6 +321,19 @@ export function Timeline({
           </div>
         );
 
+      case "anomaly":
+        // 运行时护栏：结论和验证结果对不上。刻意做得比普通状态块更显眼——
+        // 这种时候界面必须让人停下来，而不是继续相信那段结论
+        return (
+          <div className="rounded-lg border border-err/50 bg-err/[0.10] px-3.5 py-2.5">
+            <div className="flex items-center gap-2 text-[12px] font-medium text-err">
+              <span aria-hidden>⚠</span>
+              <span>结论与验证结果不一致</span>
+            </div>
+            <div className="mt-1 text-[12.5px] leading-relaxed text-text/85">{block.detail}</div>
+          </div>
+        );
+
       case "failure":
         return (
           <div className="rounded-lg border border-err/40 bg-err/[0.08] px-3.5 py-2.5">

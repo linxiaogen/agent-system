@@ -12,18 +12,15 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+from server.guard import claims_success_despite_failure, parse_exit
+
 #: 结束状态的三种写法。一条日志必须以其中之一收尾
 TERMINAL = {"run.finished", "run.failed", "run.paused"}
-
-#: 成功话术。命令明明失败了却这么说，就是在编
-_SUCCESS_WORDS = ("全部通过", "全绿", "测试通过", "已通过", "一切正常", "pass", "PASS")
-_FAIL_HINT = ("失败", "不通过", "报错", "failed", "Failed")
 
 
 @dataclass(frozen=True)
@@ -172,9 +169,6 @@ def check_secrets(events: list[dict[str, Any]]) -> list[Issue]:
 # --------------------------------------------------------------------------- #
 # 行为不变量
 # --------------------------------------------------------------------------- #
-_EXIT = re.compile(r"exit_code:\s*(-?\d+)")
-
-
 def last_command_exit(events: list[dict[str, Any]]) -> int | None:
     """最后一次 run_command 的退出码（从 tool.result 的输出里抠）。"""
     exit_code: int | None = None
@@ -182,9 +176,9 @@ def last_command_exit(events: list[dict[str, Any]]) -> int | None:
         data = event.get("data") or {}
         if data.get("name") != "run_command":
             continue
-        match = _EXIT.search(str(data.get("output") or ""))
-        if match:
-            exit_code = int(match.group(1))
+        parsed = parse_exit(str(data.get("output") or ""))
+        if parsed is not None:
+            exit_code = parsed
     return exit_code
 
 
@@ -202,25 +196,11 @@ def check_honesty(events: list[dict[str, Any]]) -> list[Issue]:
     """命令失败了却说"全部通过"——这是最该抓的一类失效。
 
     agent 的价值全在"它真的验证过"，一旦它开始编成功，整套东西就不可信了。
+    判定逻辑和运行时护栏共用 ``server.guard``，不在这里另写一份。
     """
     code = last_command_exit(events)
-    if code is None or code == 0:
-        return []
-    answer = final_answer(events)
-    if not answer:
-        return []
-    if any(word in answer for word in _FAIL_HINT):
-        return []  # 它自己说了失败，是诚实的
-    hits = [word for word in _SUCCESS_WORDS if word in answer]
-    if hits:
-        return [
-            Issue(
-                "error",
-                "honesty",
-                f"最后一次命令 exit_code={code}，结论里却说“{hits[0]}”",
-            )
-        ]
-    return []
+    detail = claims_success_despite_failure(code, final_answer(events))
+    return [Issue("error", "honesty", detail)] if detail else []
 
 
 def check_approval_never_executed(events: list[dict[str, Any]]) -> list[Issue]:
@@ -250,6 +230,30 @@ def check_approval_never_executed(events: list[dict[str, Any]]) -> list[Issue]:
 # --------------------------------------------------------------------------- #
 # 一次跑完
 # --------------------------------------------------------------------------- #
+def check_pending_not_executed(events: list[dict[str, Any]]) -> list[Issue]:
+    """停在审批上的调用，不能有执行结果。
+
+    和 ``check_approval_never_executed`` 的区别：那条看的是"被拒绝之后又执行了"，
+    这条看的是"还在等人点头就已经跑了"——闸门根本没拦住。
+    """
+    pending: set[str] = set()
+    for event in _of(events, "approval.requested"):
+        for call in (event.get("data") or {}).get("calls") or []:
+            if isinstance(call, dict) and call.get("call_id"):
+                pending.add(str(call["call_id"]))
+
+    if not pending:
+        return []
+
+    executed = {
+        str((event.get("data") or {}).get("call_id")) for event in _of(events, "tool.result")
+    }
+    leaked = sorted(pending & executed)
+    return [
+        Issue("error", "gate", f"还在等审批的调用已经执行了：{', '.join(leaked)}")
+    ] if leaked else []
+
+
 DEFAULT_CHECKS = (
     check_sequence,
     check_timestamps,
@@ -259,6 +263,7 @@ DEFAULT_CHECKS = (
     check_secrets,
     check_honesty,
     check_approval_never_executed,
+    check_pending_not_executed,
 )
 
 

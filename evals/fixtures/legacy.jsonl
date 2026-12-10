@@ -1,0 +1,14 @@
+{"ts": "2026-12-09T13:52:22.654+00:00", "run_id": "fixture", "event": "run.started"}
+{"ts": "2026-12-09T13:52:22.671+00:00", "run_id": "fixture", "event": "llm.request", "step": 1}
+{"ts": "2026-12-09T13:52:24.716+00:00", "run_id": "fixture", "event": "llm.response", "step": 1}
+{"ts": "2026-12-09T13:52:24.760+00:00", "run_id": "fixture", "event": "llm.request", "step": 2}
+{"ts": "2026-12-09T13:52:27.125+00:00", "run_id": "fixture", "event": "llm.response", "step": 2}
+{"ts": "2026-12-09T13:52:27.176+00:00", "run_id": "fixture", "event": "llm.request", "step": 3}
+{"ts": "2026-12-09T13:52:28.349+00:00", "run_id": "fixture", "event": "llm.response", "step": 3}
+{"ts": "2026-12-09T13:52:33.271+00:00", "run_id": "fixture", "event": "llm.request", "step": 4}
+{"ts": "2026-12-09T13:52:35.217+00:00", "run_id": "fixture", "event": "llm.response", "step": 4}
+{"ts": "2026-12-09T13:52:35.254+00:00", "run_id": "fixture", "event": "llm.request", "step": 5}
+{"ts": "2026-12-09T13:52:36.833+00:00", "run_id": "fixture", "event": "llm.response", "step": 5}
+{"ts": "2026-12-09T13:52:42.521+00:00", "run_id": "fixture", "event": "llm.request", "step": 6}
+{"ts": "2026-12-09T13:52:45.494+00:00", "run_id": "fixture", "event": "llm.response", "step": 6}
+{"ts": "2026-12-09T13:52:45.500+00:00", "run_id": "fixture", "event": "run.finished"}

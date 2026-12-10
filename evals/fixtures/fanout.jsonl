@@ -1,0 +1,15 @@
+{"run_id": "fixture", "seq": 1, "ts": "2026-12-10T12:20:29.690+00:00", "type": "run.started", "data": {"mode": "fanout", "task": "<task>", "workspace": "<workspace>", "model": "deepseek/deepseek-v4.1-flash", "n": 2}}
+{"run_id": "fixture", "seq": 2, "ts": "2026-12-10T12:20:29.736+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 3, "ts": "2026-12-10T12:20:36.919+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 4, "ts": "2026-12-10T12:20:36.920+00:00", "type": "fanout.planned", "data": {"subtasks": ["<text>", "<text>"], "duration_ms": 7213.0}}
+{"run_id": "fixture", "seq": 5, "ts": "2026-12-10T12:20:36.938+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 6, "ts": "2026-12-10T12:20:36.941+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 7, "ts": "2026-12-10T12:20:52.172+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 8, "ts": "2026-12-10T12:20:52.173+00:00", "type": "worker.result", "data": {"index": 0, "subtask": "<text>", "text": "<text>", "duration_ms": 15235.6}}
+{"run_id": "fixture", "seq": 9, "ts": "2026-12-10T12:20:56.341+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 10, "ts": "2026-12-10T12:20:56.342+00:00", "type": "worker.result", "data": {"index": 1, "subtask": "<text>", "text": "<text>", "duration_ms": 19401.3}}
+{"run_id": "fixture", "seq": 11, "ts": "2026-12-10T12:20:56.349+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 12, "ts": "2026-12-10T12:21:20.913+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 13, "ts": "2026-12-10T12:21:20.913+00:00", "type": "fanout.joined", "data": {"count": 2, "duration_ms": 24564.5}}
+{"run_id": "fixture", "seq": 14, "ts": "2026-12-10T12:21:20.933+00:00", "type": "run.summary", "data": {"text": "<text>", "findings": 2}}
+{"run_id": "fixture", "seq": 15, "ts": "2026-12-10T12:21:20.934+00:00", "type": "run.finished", "data": {"usage": {"input_tokens": 7421, "output_tokens": 4443, "total_tokens": 11864}}}

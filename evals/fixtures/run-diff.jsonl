@@ -1,0 +1,56 @@
+{"run_id": "fixture", "seq": 1, "ts": "2026-12-10T11:35:47.027+00:00", "type": "run.started", "data": {"task": "<task>", "workspace": "<workspace>", "model": "deepseek/deepseek-v4.1-flash", "max_steps": 30, "max_tokens": 0}}
+{"run_id": "fixture", "seq": 2, "ts": "2026-12-10T11:35:47.066+00:00", "type": "context.selected", "data": {"step": 1, "estimate_before": 1411, "estimate_after": 1411, "limit": 61440, "schema_tokens": 1142, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 3, "ts": "2026-12-10T11:35:47.066+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 4, "ts": "2026-12-10T11:35:48.838+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 5, "ts": "2026-12-10T11:35:48.854+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 6, "ts": "2026-12-10T11:35:48.879+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 7, "ts": "2026-12-10T11:35:48.901+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 8, "ts": "2026-12-10T11:35:49.073+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 9, "ts": "2026-12-10T11:35:49.076+00:00", "type": "budget.updated", "data": {"step": 1, "max_steps": 30, "tokens_used": 1317, "max_tokens": 0}}
+{"run_id": "fixture", "seq": 10, "ts": "2026-12-10T11:35:49.079+00:00", "type": "msg.completed", "data": {"node": "agent", "text": "<text>", "tool_calls": [{"call_id": "call_req_azp101_01M9FVSG6ZPWNSF8WBAGM0H3XR_0", "name": "list_files"}], "usage": {"input_tokens": 1273, "output_tokens": 44, "total_tokens": 1317, "input_token_details": {"cache_read": 0}, "output_token_details": {"reasoning": 1}}}}
+{"run_id": "fixture", "seq": 11, "ts": "2026-12-10T11:35:49.081+00:00", "type": "tool.call", "data": {"call_id": "call_req_azp101_01M9FVSG6ZPWNSF8WBAGM0H3XR_0", "name": "list_files"}}
+{"run_id": "fixture", "seq": 12, "ts": "2026-12-10T11:35:49.100+00:00", "type": "tool.result", "data": {"call_id": "call_req_azp101_01M9FVSG6ZPWNSF8WBAGM0H3XR_0", "name": "list_files", "ok": true, "output": "<output>", "duration_ms": 6.7}}
+{"run_id": "fixture", "seq": 13, "ts": "2026-12-10T11:35:49.106+00:00", "type": "context.selected", "data": {"step": 2, "estimate_before": 1504, "estimate_after": 1504, "limit": 61440, "schema_tokens": 1142, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 14, "ts": "2026-12-10T11:35:49.106+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 15, "ts": "2026-12-10T11:35:50.636+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 16, "ts": "2026-12-10T11:35:50.662+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 17, "ts": "2026-12-10T11:35:50.687+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 18, "ts": "2026-12-10T11:35:50.954+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 19, "ts": "2026-12-10T11:35:50.956+00:00", "type": "budget.updated", "data": {"step": 2, "max_steps": 30, "tokens_used": 2732, "max_tokens": 0}}
+{"run_id": "fixture", "seq": 20, "ts": "2026-12-10T11:35:50.959+00:00", "type": "msg.completed", "data": {"node": "agent", "text": "<text>", "tool_calls": [{"call_id": "call_req_azp101_01M9FVSHHBJ364PAVQNJ9XSTCB_0", "name": "write_file"}], "usage": {"input_tokens": 1332, "output_tokens": 83, "total_tokens": 1415, "input_token_details": {"cache_read": 1024}, "output_token_details": {"reasoning": 13}}}}
+{"run_id": "fixture", "seq": 21, "ts": "2026-12-10T11:35:50.960+00:00", "type": "tool.call", "data": {"call_id": "call_req_azp101_01M9FVSHHBJ364PAVQNJ9XSTCB_0", "name": "write_file"}}
+{"run_id": "fixture", "seq": 22, "ts": "2026-12-10T11:35:50.986+00:00", "type": "tool.result", "data": {"call_id": "call_req_azp101_01M9FVSHHBJ364PAVQNJ9XSTCB_0", "name": "write_file", "ok": true, "output": "<output>", "duration_ms": 14.3}}
+{"run_id": "fixture", "seq": 23, "ts": "2026-12-10T11:35:50.989+00:00", "type": "artifact.created", "data": {"path": "sample.txt", "kind": "created", "diff": "--- a/sample.txt\n+++ b/sample.txt\n@@ -0,0 +1 @@\n+fixture\n"}}
+{"run_id": "fixture", "seq": 24, "ts": "2026-12-10T11:35:50.994+00:00", "type": "context.selected", "data": {"step": 3, "estimate_before": 1625, "estimate_after": 1625, "limit": 61440, "schema_tokens": 1142, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 25, "ts": "2026-12-10T11:35:50.995+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 26, "ts": "2026-12-10T11:35:52.471+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 27, "ts": "2026-12-10T11:35:52.474+00:00", "type": "budget.updated", "data": {"step": 3, "max_steps": 30, "tokens_used": 4196, "max_tokens": 0}}
+{"run_id": "fixture", "seq": 28, "ts": "2026-12-10T11:35:52.476+00:00", "type": "msg.completed", "data": {"node": "agent", "text": "<text>", "tool_calls": [{"call_id": "call_req_azp101_01M9FVSKBW8J43S70CYX5TG0VT_0", "name": "read_file"}], "usage": {"input_tokens": 1423, "output_tokens": 41, "total_tokens": 1464, "input_token_details": {"cache_read": 1280}, "output_token_details": {"reasoning": 1}}}}
+{"run_id": "fixture", "seq": 29, "ts": "2026-12-10T11:35:52.476+00:00", "type": "tool.call", "data": {"call_id": "call_req_azp101_01M9FVSKBW8J43S70CYX5TG0VT_0", "name": "read_file"}}
+{"run_id": "fixture", "seq": 30, "ts": "2026-12-10T11:35:52.520+00:00", "type": "tool.result", "data": {"call_id": "call_req_azp101_01M9FVSKBW8J43S70CYX5TG0VT_0", "name": "read_file", "ok": true, "output": "<output>", "duration_ms": 31.4}}
+{"run_id": "fixture", "seq": 31, "ts": "2026-12-10T11:35:52.526+00:00", "type": "context.selected", "data": {"step": 4, "estimate_before": 1714, "estimate_after": 1714, "limit": 61440, "schema_tokens": 1142, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 32, "ts": "2026-12-10T11:35:52.526+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 33, "ts": "2026-12-10T11:35:54.527+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 34, "ts": "2026-12-10T11:35:54.530+00:00", "type": "budget.updated", "data": {"step": 4, "max_steps": 30, "tokens_used": 5765, "max_tokens": 0}}
+{"run_id": "fixture", "seq": 35, "ts": "2026-12-10T11:35:54.540+00:00", "type": "msg.completed", "data": {"node": "agent", "text": "<text>", "tool_calls": [{"call_id": "call_req_azp101_01M9FVSMWDSPZM56Y7GWHFG5C7_0", "name": "run_command"}], "usage": {"input_tokens": 1481, "output_tokens": 88, "total_tokens": 1569, "input_token_details": {"cache_read": 1280}, "output_token_details": {"reasoning": 20}}}}
+{"run_id": "fixture", "seq": 36, "ts": "2026-12-10T11:35:54.541+00:00", "type": "tool.call", "data": {"call_id": "call_req_azp101_01M9FVSMWDSPZM56Y7GWHFG5C7_0", "name": "run_command"}}
+{"run_id": "fixture", "seq": 37, "ts": "2026-12-10T11:35:54.689+00:00", "type": "tool.result", "data": {"call_id": "call_req_azp101_01M9FVSMWDSPZM56Y7GWHFG5C7_0", "name": "run_command", "ok": true, "output": "exit_code: 0\n--- stdout ---\n'你好，很高兴见到你！\\n'\n10", "duration_ms": 137.8}}
+{"run_id": "fixture", "seq": 38, "ts": "2026-12-10T11:35:54.690+00:00", "type": "context.selected", "data": {"step": 5, "estimate_before": 1847, "estimate_after": 1847, "limit": 61440, "schema_tokens": 1142, "user_messages": 1, "fits": true}}
+{"run_id": "fixture", "seq": 39, "ts": "2026-12-10T11:35:54.690+00:00", "type": "llm.request", "data": {}}
+{"run_id": "fixture", "seq": 40, "ts": "2026-12-10T11:35:56.073+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 41, "ts": "2026-12-10T11:35:56.074+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 42, "ts": "2026-12-10T11:35:56.076+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 43, "ts": "2026-12-10T11:35:56.078+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 44, "ts": "2026-12-10T11:35:56.080+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 45, "ts": "2026-12-10T11:35:56.082+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 46, "ts": "2026-12-10T11:35:56.088+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 47, "ts": "2026-12-10T11:35:56.089+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 48, "ts": "2026-12-10T11:35:56.114+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 49, "ts": "2026-12-10T11:35:56.135+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 50, "ts": "2026-12-10T11:35:56.158+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 51, "ts": "2026-12-10T11:35:56.189+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 52, "ts": "2026-12-10T11:35:56.303+00:00", "type": "msg.delta", "data": {"text": "<text>", "node": "agent"}}
+{"run_id": "fixture", "seq": 53, "ts": "2026-12-10T11:35:56.322+00:00", "type": "llm.response", "data": {}}
+{"run_id": "fixture", "seq": 54, "ts": "2026-12-10T11:35:56.324+00:00", "type": "budget.updated", "data": {"step": 5, "max_steps": 30, "tokens_used": 7398, "max_tokens": 0}}
+{"run_id": "fixture", "seq": 55, "ts": "2026-12-10T11:35:56.326+00:00", "type": "msg.completed", "data": {"node": "agent", "text": "<text>", "tool_calls": [], "usage": {"input_tokens": 1582, "output_tokens": 51, "total_tokens": 1633, "input_token_details": {"cache_read": 1280}, "output_token_details": {"reasoning": 1}}}}
+{"run_id": "fixture", "seq": 56, "ts": "2026-12-10T11:35:56.347+00:00", "type": "run.finished", "data": {"usage": {"input_tokens": 7091, "output_tokens": 307, "total_tokens": 7398}}}

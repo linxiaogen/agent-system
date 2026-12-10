@@ -41,6 +41,12 @@ export type Block =
       resolved?: { decision: string; status: string };
     }
   | { kind: "ask"; id: number; requestId: string; question: string }
+  | {
+      /** 运行时护栏命中的问题：结论和验证结果对不上 */
+      kind: "anomaly";
+      id: number;
+      detail: string;
+    }
   | { kind: "status"; id: number; text: string; tone: Tone; meta?: string }
   | { kind: "fanout"; id: number; subtasks: string[] }
   | {
@@ -425,6 +431,16 @@ export function buildTimeline(events: RunEvent[]): Timeline {
         closeStream();
         const reason = event.data.error ?? event.data.reason ?? "未知原因";
         blocks.push({ kind: "failure", id, text: reason });
+        break;
+      }
+
+      case "run.anomaly": {
+        // 不影响流的收尾：后面还会跟 run.finished，所以这里不 closeStream
+        blocks.push({
+          kind: "anomaly",
+          id,
+          detail: String(event.data.detail ?? "结论与验证结果不一致"),
+        });
         break;
       }
 

@@ -1,0 +1,66 @@
+name: CI
+
+# 三道闸：
+#   1. Python 测试（含 Web 接口与图形无关的全部逻辑）
+#   2. 日志回归基线——跑在提交进仓库的 fixture 上，不需要模型、不需要密钥
+#   3. 前端类型检查 + 单测 + 构建
+#
+# 注意 evals 的免费档刻意**不**依赖 data/logs（那在 .gitignore 里），
+# 否则 CI 上什么都没得检查，等于没有这道闸。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: pytest + 日志回归
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装依赖
+        run: pip install -e ".[dev,web]"
+
+      - name: 单元与集成测试
+        run: python -m pytest -q
+
+      - name: 回归基线（fixture 日志）
+        run: python -m evals.cli --dir evals/fixtures
+
+  web:
+    name: 前端类型检查 + 单测 + 构建
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+      - name: 构建产物必须与仓库里提交的一致
+        run: |
+          cd ..
+          if ! git diff --quiet -- server/web/static; then
+            echo "::error::前端源码变了但 server/web/static 没有重新构建提交"
+            git diff --stat -- server/web/static
+            exit 1
+          fi

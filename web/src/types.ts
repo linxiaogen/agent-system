@@ -232,6 +232,12 @@ export interface RunResumed extends Base {
   data: { step: number; decision: string; checkpoint_id: string };
 }
 
+/** 运行时护栏：结论和验证结果对不上（比如命令失败了却宣称"全部通过"） */
+export interface RunAnomaly extends Base {
+  type: "run.anomaly";
+  data: { kind: string; detail: string };
+}
+
 /** 调试用（默认被服务端过滤掉），前端只做兜底展示 */
 export interface LlmEvent extends Base {
   type: "llm.request" | "llm.response";
@@ -269,6 +275,7 @@ export type RunEvent =
   | TeamRevise
   | TeamAccepted
   | RunSummary
+  | RunAnomaly
   | RunPaused
   | RunFinished
   | RunFailed

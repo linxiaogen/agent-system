@@ -196,6 +196,20 @@ async def _drive(graph, inputs, config, translator: Translator, bus: EventBus) -
     # 由调用方在看过 snapshot 之后再决定发 run.finished 还是 run.paused。
 
 
+def _emit_anomalies(translator: Translator, bus: EventBus) -> None:
+    """在终态事件**之前**把护栏命中的问题发出去。
+
+    顺序很关键：``run.finished`` 一旦发出，客户端就认为这条流结束了，
+    之后再补事件既传不到浏览器，也会让审计脚本看到"终态之后还有事件"。
+    """
+    issue = translator.honesty_issue()
+    if issue:
+        bus.emit("run.anomaly", kind="honesty", detail=issue)
+        console.print(
+            Panel(issue, title="[red]⚠ 结论与验证结果不一致", border_style="red")
+        )
+
+
 def _report(translator: Translator, sink: JsonlEventSink) -> None:
     console.print()
     if translator.final_text:
@@ -280,6 +294,7 @@ async def _run(
             pending = _pending_request(await graph.aget_state(config))
             # run 模式的结论就是最后那条 AI 消息（已经以 msg.completed 呈现），
             # 不额外发 run.summary，免得网页上出现两遍
+            _emit_anomalies(translator, bus)
             bus.emit(
                 "run.paused" if pending is not None else "run.finished",
                 usage=translator.usage,
@@ -412,6 +427,7 @@ async def _resume(
             )
             await _drive(graph, resume_input, config, translator, bus)
             pending = _pending_request(await graph.aget_state(config))
+            _emit_anomalies(translator, bus)
             bus.emit(
                 "run.paused" if pending is not None else "run.finished",
                 usage=translator.usage,
@@ -491,6 +507,7 @@ async def _chat(
                 bus,
             )
             pending = _pending_request(await graph.aget_state(config))
+            _emit_anomalies(translator, bus)
             bus.emit(
                 "run.paused" if pending is not None else "run.finished",
                 usage=translator.usage,
