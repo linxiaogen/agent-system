@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 import type { Block } from "../blocks";
 import { ApprovalCard } from "./ApprovalCard";
 import { AskCard } from "./AskCard";
@@ -41,6 +43,30 @@ function Status({ text, tone, meta }: { text: string; tone: string; meta?: strin
   );
 }
 
+/** 刚发起、还没有事件时的等待提示：带秒数，让"在动"这件事看得见 */
+function WaitingHint() {
+  const [seconds, setSeconds] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  return (
+    <div className="flex flex-col items-center justify-center gap-3 py-20">
+      <span className="dot-live inline-block h-2 w-2 rounded-full bg-accent" />
+      <div className="text-[13px] text-text/70">
+        已发起 {seconds}s，等 agent 的第一次响应…
+      </div>
+      <div className="text-[11.5px] text-dim/70">
+        {seconds < 20
+          ? "首字通常在 2–15 秒之间（取决于模型），事件一到这里就开始回放"
+          : "比平时久：模型可能排隊或网络慢，等不及可以点右上角「取消运行」"}
+      </div>
+    </div>
+  );
+}
+
 export function Timeline({
   blocks,
   canAct,
@@ -55,16 +81,7 @@ export function Timeline({
     // 选了 run 但还没有事件：刚发起的那几秒（模型首字要等），
     // 不能显示"左边选一个 run"——那会让人以为没生效
     if (hasRun) {
-      // 不用 h-full：上面还有任务卡，撑满高度会把它顶出可视区
-      return (
-        <div className="flex flex-col items-center justify-center gap-3 py-20">
-          <span className="dot-live inline-block h-2 w-2 rounded-full bg-accent" />
-          <div className="text-[13px] text-text/70">已发起，等 agent 的第一次响应…</div>
-          <div className="text-[11.5px] text-dim/70">
-            日志一写出来这里就开始回放，通常在几秒内
-          </div>
-        </div>
-      );
+      return <WaitingHint />;
     }
 
     return (
