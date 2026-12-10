@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:pages": "tsc --noEmit && vite build --base=/agent-system/static/ --outDir dist-pages --emptyOutDir && node scripts/assemble-pages.mjs",
     "test": "vitest run",
     "shot": "node scripts/shot.mjs",
     "shot:cdp": "node scripts/cdp-shot.mjs",

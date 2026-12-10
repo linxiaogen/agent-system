@@ -10,5 +10,6 @@ key.txt
 *.egg-info/
 build/
 dist/
+dist-pages/
 web/node_modules/
 .studio-work/

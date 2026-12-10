@@ -6,6 +6,8 @@ interface Props {
   disabled: boolean;
   /** 服务端是否配了口令。false = 写接口整体关闭；true 但未登录 = 只是没登录 */
   writeEnabled?: boolean;
+  /** 静态演示（没有后端）：文案要说清楚是录像，别让人以为是坏了 */
+  demo?: boolean;
   /** 递增这个值就聚焦输入框（"新对话"按钮用） */
   focusToken?: number;
   onCreate: (body: {
@@ -26,7 +28,13 @@ const field =
   "rounded-md border border-line bg-bg px-2.5 py-1.5 text-[12.5px] outline-none " +
   "transition-colors focus:border-accent/60";
 
-export function Composer({ disabled, writeEnabled = false, focusToken = 0, onCreate }: Props) {
+export function Composer({
+  disabled,
+  writeEnabled = false,
+  demo = false,
+  focusToken = 0,
+  onCreate,
+}: Props) {
   const [task, setTask] = useState("");
   const [mode, setMode] = useState<RunMode>("run");
   const [n, setN] = useState(2);
@@ -43,7 +51,12 @@ export function Composer({ disabled, writeEnabled = false, focusToken = 0, onCre
     // （真机上就这样被误导过：口令明明配了，提示却说没配）
     return (
       <div className="border-t border-line bg-panel/50 px-5 py-3 text-[12px] text-dim">
-        {writeEnabled ? (
+        {demo ? (
+          <>
+            静态演示：这些是真实运行<strong className="text-text/90">录下来</strong>的回放，
+            页面没有后端，不能发起新任务。想真跑，本地 <code className="text-text">agent web</code> 一条命令。
+          </>
+        ) : writeEnabled ? (
           <>
             只读模式：还没有登录 —— 点右上角<code className="mx-1 text-text">登录</code>
             后就可以发起 run、审批和接着聊。

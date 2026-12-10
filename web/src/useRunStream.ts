@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { demoEvents, demoMode } from "./demo";
 import { isTerminal } from "./types";
 import type { RunEvent } from "./types";
 
@@ -181,6 +182,31 @@ export function useRunStream(runId: string | null, options: Options): StreamResu
         retryTimer = window.setTimeout(connect, delay);
       };
     };
+
+    // 静态演示模式：没有后端可订阅，录像里的事件一次性给全。
+    // 刻意不模拟"逐条到达"——那是假动画，会让人以为它在真跑。
+    if (demoMode()) {
+      const recorded = demoEvents(runId);
+      const last = recorded && recorded.length > 0 ? recorded[recorded.length - 1] : null;
+      if (recorded && last) {
+        setEvents(recorded);
+        let phase: RunPhase | null = null;
+        for (const event of recorded) {
+          const next = PHASE_BY_EVENT[event.type];
+          if (next) phase = next;
+        }
+        setState({
+          connected: true,
+          ended: isTerminal(last.type),
+          retries: 0,
+          phase,
+        });
+      }
+      // 不要再去连 /api：它一定 404，连上就会进入无限退避重连
+      return () => {
+        disposed = true;
+      };
+    }
 
     connect();
 

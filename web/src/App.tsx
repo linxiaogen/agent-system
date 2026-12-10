@@ -23,6 +23,8 @@ export default function App() {
   const [current, setCurrent] = useState<RunSummaryRow | null>(null);
   const [nonce, setNonce] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  /** 没有后端时退回录像数据（GitHub Pages 就靠这个） */
+  const [demo, setDemo] = useState(false);
   // null = 跟随内容自动决定（有产物才显示），用户点过之后才变成显式开关
   const [artifactsOverride, setArtifactsOverride] = useState<boolean | null>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -129,6 +131,8 @@ export default function App() {
         setSession({ write_enabled: false, authenticated: false });
       }
       await refreshRuns();
+      // runs 那次调用会决定是不是静态演示（没有 /api 时退回录像）
+      setDemo(api.demoMode());
     })();
   }, [refreshRuns]);
 
@@ -357,6 +361,11 @@ export default function App() {
           Agent Studio
         </a>
         <span className={`${badgeClass} hidden whitespace-nowrap sm:inline-block`}>{badge}</span>
+        {demo && (
+          <span className="hidden shrink-0 whitespace-nowrap rounded-full border border-warn/40 bg-warn/10 px-2 py-0.5 text-[10.5px] text-warn sm:inline-block">
+            静态演示
+          </span>
+        )}
         <span className="tnum hidden whitespace-nowrap text-[11.5px] text-dim/80 sm:inline">
           {runs.length} runs
         </span>
@@ -504,6 +513,7 @@ export default function App() {
             <Composer
               disabled={!session?.authenticated}
               writeEnabled={Boolean(session?.write_enabled)}
+              demo={demo}
               focusToken={composerFocus}
               onCreate={create}
             />

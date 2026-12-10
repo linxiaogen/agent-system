@@ -189,7 +189,13 @@ export default function Studio() {
     <header className="studio-heading"><div><h1>打砖块<span> / </span>重复计分</h1>
       <p>同一块砖只应计 10 分。切换版本，用同一次碰撞验证修复结果。</p></div>
       <div className="studio-actions">{live ? <a href="./">返回精选案例</a> :
-        <button className="studio-primary" onClick={start} disabled={busy}>{busy ? "正在创建副本…" : "在新副本中修复"}</button>}</div>
+        <button
+          className="studio-primary"
+          onClick={start}
+          // 没有写入口时（静态演示 / 服务端没配口令）就别让它点了：点了只会 404/403
+          disabled={busy || Boolean(session && !session.write_enabled)}
+          title={session && !session.write_enabled ? "没有后端：精选回放可以试玩，实时修复要在本机跑 agent web" : undefined}
+        >{busy ? "正在创建副本…" : "在新副本中修复"}</button>}</div>
     </header>
     {(login || (live && session && !session.authenticated)) && <div className="studio-login">
       {session?.write_enabled ? <LoginForm onLogin={async password => {await api.login(password);setSession(await api.session());setLogin(false);}}/>

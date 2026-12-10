@@ -352,6 +352,34 @@ Caddy 自动申请证书；反代里显式关了 SSE 缓冲（`flush_interval -1
 数据落在命名卷 `agent-data`（checkpoint 库 + 事件日志 + 子进程输出），容器重建不丢。
 工作区默认挂 `./.tmp/docker-work`，想让它改宿主机上的代码，把 compose 里那行换成 `./:/app/work`。
 
+## GitHub Pages：只读作品页
+
+`https://<用户名>.github.io/agent-system/` 是一个**纯静态**站点：
+
+| 路径 | 内容 |
+|---|---|
+| `/` | 打砖块精选修复回放（数据在 `featured.json`，本来就静态） |
+| `?view=runs` | 工作台的回放模式：run 列表 / 时间线 / 工具卡片 / diff |
+
+没有后端，所以**不能发起任务**——这既是限制也是刻意的：写模式意味着把能执行任意
+命令的 agent 挂在公网，那需要有容器隔离和资源上限，不适合放在 Pages 上。
+
+工作台怎么在没有后端时还能用：`api.runs()` 拿不到 `/api` 时退回
+`static/demo.json`（几次真实运行的完整事件流），`useRunStream` 走"一次性给全"的
+分支而不是 SSE。顶部会显示「静态演示」，底部说明这是录像。
+
+演示数据在本地从真实日志导出（CI 里没有 `data/logs`，所以用提交的那份）：
+
+```powershell
+python -m scripts.export_demo        # → web/public/demo.json
+```
+
+导出时会丢掉 `llm.request` / `llm.response`（整段 prompt），并把本机绝对路径换成
+`<workspace>`。
+
+**启用方式（只需要点一次）**：仓库 Settings → Pages → Source 选 **GitHub Actions**，
+然后推一次 `web/` 下的改动，或在 Actions 里手动跑 `Pages` 工作流。
+
 ## 测试（不需要 API key）
 
 ```powershell

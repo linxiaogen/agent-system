@@ -1,0 +1,71 @@
+name: Pages
+
+# 把前端发到 GitHub Pages。**只有静态部分**：
+#   - /            精选修复回放（数据在 featured.json 里，本来就静态）
+#   - ?view=runs   工作台的回放模式（没有 /api 时退回 static/demo.json 里的录像）
+#
+# 也就是说这个站点是只读的：不能发起任务，也没有任何后端。
+# 想真跑要本地 `agent web`，或者部署容器（见 README）。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # demo.json 是本地从真实日志导出的（python -m scripts.export_demo），
+      # CI 里没有 data/logs，所以直接用提交的那份。
+      - name: 检查演示数据存在
+        run: |
+          if [ ! -s web/public/demo.json ]; then
+            echo "::error::缺少 web/public/demo.json，先在本地跑 python -m scripts.export_demo"
+            exit 1
+          fi
+
+      - name: 安装依赖
+        working-directory: web
+        run: npm ci
+
+      # base 是 /agent-system/static/：Pages 项目站点挂在 /<repo>/ 下，
+      # 而资源还要保持 /static/ 前缀（和 FastAPI 托管时一致）
+      - name: 构建静态站点
+        working-directory: web
+        run: npm run build:pages
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist-pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
