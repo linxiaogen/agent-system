@@ -44,6 +44,33 @@ export default function App() {
   }, [showTools]);
   const currentRef = useRef<RunSummaryRow | null>(null);
   currentRef.current = current;
+  // 归档只影响这个浏览器：隐藏不看的 run，不删日志
+  const [archived, setArchived] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("archivedRuns");
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const archivedRef = useRef(archived);
+  archivedRef.current = archived;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("archivedRuns", JSON.stringify(archived));
+    } catch {
+      /* 隐私模式忽略 */
+    }
+  }, [archived]);
+
+  const archiveRun = useCallback((runId: string) => {
+    setArchived((prev) => (prev.includes(runId) ? prev : [...prev, runId]));
+  }, []);
+
+  const unarchiveRun = useCallback((runId: string) => {
+    setArchived((prev) => prev.filter((id) => id !== runId));
+  }, []);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
 
@@ -52,12 +79,13 @@ export default function App() {
       const payload = await api.runs();
       setRuns(payload.runs);
       // 只在"还没选"或"选的那条没了"时才自动选第一个，
-      // 否则后台刷新会把正在看的时间线重置掉
+      // 否则后台刷新会把正在看的时间线重置掉；归档的也别自动选中
       const selected = currentRef.current;
-      if (!selected && payload.runs[0]) {
-        setCurrent(payload.runs[0]);
+      const firstVisible = payload.runs.find((row) => !archivedRef.current.includes(row.run_id));
+      if (!selected && firstVisible) {
+        setCurrent(firstVisible);
       } else if (selected && !payload.runs.some((row) => row.run_id === selected.run_id)) {
-        setCurrent(payload.runs[0] ?? null);
+        setCurrent(firstVisible ?? null);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -263,7 +291,14 @@ export default function App() {
 
       <div className="flex min-h-0 flex-1">
         <aside className="w-[282px] shrink-0 border-r border-line bg-panel/30">
-          <RunList runs={runs} currentRun={current?.run_id ?? null} onSelect={setCurrent} />
+          <RunList
+            runs={runs}
+            currentRun={current?.run_id ?? null}
+            onSelect={setCurrent}
+            archived={archived}
+            onArchive={archiveRun}
+            onUnarchive={unarchiveRun}
+          />
         </aside>
 
         <main className="relative flex min-w-0 flex-1 flex-col">

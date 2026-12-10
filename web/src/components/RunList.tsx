@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 import { groupByDay } from "../groupRuns";
 import type { RunSummaryRow } from "../types";
 
@@ -5,6 +7,10 @@ interface Props {
   runs: RunSummaryRow[];
   currentRun: string | null;
   onSelect: (run: RunSummaryRow) => void;
+  /** 归档的 run_id：默认不显示，收在底部 */
+  archived: string[];
+  onArchive: (runId: string) => void;
+  onUnarchive: (runId: string) => void;
 }
 
 const dotClass: Record<string, string> = {
@@ -24,7 +30,42 @@ function formatTime(iso: string | null): string {
   )}:${pad(date.getMinutes())}`;
 }
 
-export function RunList({ runs, currentRun, onSelect }: Props) {
+function loadOpenState(): Record<string, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem("groupOpen") ?? "{}") as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
+export function RunList({
+  runs,
+  currentRun,
+  onSelect,
+  archived,
+  onArchive,
+  onUnarchive,
+}: Props) {
+  // 分组默认：今天/昨天展开，更早的收起
+  const [openState, setOpenState] = useState<Record<string, boolean>>(loadOpenState);
+  const [showArchived, setShowArchived] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("groupOpen", JSON.stringify(openState));
+    } catch {
+      /* 隐私模式忽略 */
+    }
+  }, [openState]);
+
+  const archivedSet = new Set(archived);
+  const visible = runs.filter((run) => !archivedSet.has(run.run_id));
+  const hidden = runs.filter((run) => archivedSet.has(run.run_id));
+
+  const isOpen = (label: string) => openState[label] ?? (label === "今天" || label === "昨天");
+  const toggle = (label: string) =>
+    setOpenState((prev) => ({ ...prev, [label]: !isOpen(label) }));
+
   if (runs.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
@@ -38,57 +79,125 @@ export function RunList({ runs, currentRun, onSelect }: Props) {
     );
   }
 
-  const groups = groupByDay(runs);
+  const groups = groupByDay(visible);
 
   return (
-    <div className="h-full overflow-y-auto">
-      {groups.map((group) => (
-        <section key={group.label}>
-          {/* 分组头吸顶：滚很多条也还知道自己在哪一天 */}
-          <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line-soft bg-panel/95 px-3.5 py-1 text-[10.5px] tracking-wider text-dim/70 backdrop-blur">
-            <span>{group.label}</span>
-            <span className="text-dim/40">{group.runs.length}</span>
-          </div>
-
-          {group.runs.map((run) => {
-            const active = run.run_id === currentRun;
-            return (
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {groups.map((group) => {
+          const open = isOpen(group.label);
+          return (
+            <section key={group.label}>
               <button
-                key={run.run_id}
                 type="button"
-                onClick={() => onSelect(run)}
-                className={`relative block w-full border-b border-line-soft px-3.5 py-2.5 text-left transition-colors ${
-                  active ? "bg-panel2" : "hover:bg-panel2/50"
-                }`}
+                onClick={() => toggle(group.label)}
+                className="sticky top-0 z-10 flex w-full items-center gap-2 border-b border-line-soft bg-panel/95 px-3.5 py-1 text-left text-[10.5px] tracking-wider text-dim/70 backdrop-blur transition-colors hover:text-text"
               >
-                {active && <span className="absolute inset-y-0 left-0 w-[2px] bg-accent" />}
-
-                <div className="flex items-center gap-2 text-[11px] text-dim">
-                  <span
-                    className={`inline-block h-1.5 w-1.5 rounded-full ${
-                      dotClass[run.status] ?? "bg-dim/50"
-                    }`}
-                  />
-                  <span className="tracking-wide">{run.mode}</span>
-                  <span className="text-dim/50">·</span>
-                  <span className="tnum">{run.events} 事件</span>
-                </div>
-
-                <div
-                  className={`mt-1 truncate text-[12.5px] ${active ? "text-text" : "text-text/85"}`}
-                  title={run.task ?? undefined}
-                >
-                  {run.task || "（无任务描述）"}
-                </div>
-
-                <div className="tnum mt-0.5 text-[10.5px] text-dim/70">
-                  {formatTime(run.updated_at)}
-                </div>
+                <span className="text-[9px]">{open ? "▾" : "▸"}</span>
+                <span>{group.label}</span>
+                <span className="text-dim/40">{group.runs.length}</span>
               </button>
-            );
-          })}
-        </section>
-      ))}
+
+              {open &&
+                group.runs.map((run) => {
+                  const active = run.run_id === currentRun;
+                  return (
+                    <div
+                      key={run.run_id}
+                      className={`group relative border-b border-line-soft ${
+                        active ? "bg-panel2" : "hover:bg-panel2/50"
+                      }`}
+                    >
+                      {active && <span className="absolute inset-y-0 left-0 w-[2px] bg-accent" />}
+
+                      {/* 选中和归档是两个按钮，不能嵌套 */}
+                      <button
+                        type="button"
+                        onClick={() => onSelect(run)}
+                        className="block w-full px-3.5 py-2.5 pr-9 text-left"
+                      >
+                        <div className="flex items-center gap-2 text-[11px] text-dim">
+                          <span
+                            className={`inline-block h-1.5 w-1.5 rounded-full ${
+                              dotClass[run.status] ?? "bg-dim/50"
+                            }`}
+                          />
+                          <span className="tracking-wide">{run.mode}</span>
+                          <span className="text-dim/50">·</span>
+                          <span className="tnum">{run.events} 事件</span>
+                        </div>
+
+                        <div
+                          className={`mt-1 truncate text-[12.5px] ${
+                            active ? "text-text" : "text-text/85"
+                          }`}
+                          title={run.task ?? undefined}
+                        >
+                          {run.task || "（无任务描述）"}
+                        </div>
+
+                        <div className="tnum mt-0.5 text-[10.5px] text-dim/70">
+                          {formatTime(run.updated_at)}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onArchive(run.run_id)}
+                        title="归档（从列表里收起来，随时可恢复）"
+                        className={`absolute right-2 top-2 rounded border border-line px-1.5 text-[10px] text-dim transition-opacity hover:text-text ${
+                          active ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                        }`}
+                      >
+                        归档
+                      </button>
+                    </div>
+                  );
+                })}
+            </section>
+          );
+        })}
+
+        {visible.length === 0 && hidden.length > 0 && (
+          <div className="p-3 text-[11.5px] text-dim/70">全部归档了，下面可以展开查看。</div>
+        )}
+      </div>
+
+      {hidden.length > 0 && (
+        <div className="shrink-0 border-t border-line">
+          <button
+            type="button"
+            onClick={() => setShowArchived((value) => !value)}
+            className="flex w-full items-center gap-2 px-3.5 py-1.5 text-[10.5px] tracking-wider text-dim/70 transition-colors hover:text-text"
+          >
+            <span className="text-[9px]">{showArchived ? "▾" : "▸"}</span>
+            <span>已归档</span>
+            <span className="text-dim/40">{hidden.length}</span>
+          </button>
+
+          {showArchived && (
+            <div className="max-h-[220px] overflow-y-auto border-t border-line-soft">
+              {hidden.map((run) => (
+                <div
+                  key={run.run_id}
+                  className="flex items-center gap-2 border-b border-line-soft px-3.5 py-1.5"
+                >
+                  <span className="min-w-0 flex-1 truncate text-[11.5px] text-dim" title={run.task ?? ""}>
+                    {run.task || run.run_id}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onUnarchive(run.run_id)}
+                    className="shrink-0 rounded border border-line px-1.5 text-[10px] text-dim transition-colors hover:text-text"
+                  >
+                    恢复
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
