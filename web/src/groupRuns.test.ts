@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { dayLabel, groupByDay } from "./groupRuns";
+import { dayLabel, filterRuns, groupByDay } from "./groupRuns";
 import type { RunSummaryRow } from "./types";
 
 function run(runId: string, updatedAt: string | null): RunSummaryRow {
@@ -54,6 +54,34 @@ describe("groupByDay", () => {
 
   it("空列表返回空分组", () => {
     expect(groupByDay([], NOW)).toEqual([]);
+  });
+});
+
+describe("filterRuns", () => {
+  const rows = [
+    run("a", "2026-12-10T09:00:00+08:00"),
+    run("b", "2026-12-10T08:00:00+08:00"),
+  ];
+
+  it("去掉归档的", () => {
+    expect(filterRuns(rows, ["a"], "").map((row) => row.run_id)).toEqual(["b"]);
+  });
+
+  it("按任务描述过滤，不区分大小写", () => {
+    const rows2 = [
+      { ...run("x", null), task: "Fix the Login bug" },
+      { ...run("y", null), task: "写文档" },
+    ];
+    expect(filterRuns(rows2, [], "login").map((row) => row.run_id)).toEqual(["x"]);
+    expect(filterRuns(rows2, [], "文档").map((row) => row.run_id)).toEqual(["y"]);
+  });
+
+  it("也能按 run_id 搜", () => {
+    expect(filterRuns(rows, [], "a").map((row) => row.run_id)).toEqual(["a"]);
+  });
+
+  it("空查询返回全部（除归档）", () => {
+    expect(filterRuns(rows, [], "   ")).toHaveLength(2);
   });
 });
 

@@ -7,6 +7,16 @@
 worker）、M5（custom 流 + 时间旅行）之后，加了**Web 界面**：回放 run 列表 / 事件时间线 /
 diff / 快照，配了口令还能登录发起 run 和点审批。
 
+![深色主界面](docs/screenshots/overview-dark.png)
+
+<p align="center">
+  <img src="docs/screenshots/overview-light.png" width="49%" alt="浅色主题" />
+  <img src="docs/screenshots/chat.png" width="49%" alt="多轮对话" />
+</p>
+
+上面是 team 模式（派活 → worker 调研 → 评审 → 结论）；左下是浅色主题，右下是多轮对话
+（蓝色气泡是你的话，接着聊复用同一个 thread）。界面在 `web/`，Vite + React + TS + Tailwind。
+
 ---
 
 ## 快速开始
@@ -196,6 +206,12 @@ npm run shot -- --click "接着聊" --out ../.tmp/shots/chatin.png
 深色 / 浅色主题在右上角切换（`☾` / `☀`），选择记在 localStorage，首屏跟随系统偏好。
 配色全部走 CSS 变量（`web/src/styles.css` 的 `@theme` 与 `[data-theme="light"]`），
 组件里没有写死的颜色。
+
+键盘：`j` / `k` 上下选 run、`⌘K`（或 `Ctrl+K`）聚焦搜索、`Esc` 退出输入框或清空选中。
+搜索按任务描述和 `run_id` 过滤，命中时平铺结果、不按天分组。
+
+窄屏（< 1024px）左栏变成抽屉，点 ☰ 打开、选中一条后自动收起；产物面板在窄屏下隐藏，
+产物仍然内联在时间线里。
 
 **默认只读；配了口令才可写。** 不配 `AGENT_WEB_PASSWORD` 时写接口整体关闭（403）：
 

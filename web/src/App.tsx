@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { buildTimeline } from "./blocks";
 import type { Block } from "./blocks";
+import { filterRuns } from "./groupRuns";
 import { ArtifactsPane } from "./components/ArtifactsPane";
 import { Composer } from "./components/Composer";
 import { ContinueBox } from "./components/ContinueBox";
@@ -28,6 +29,12 @@ export default function App() {
   const [composerFocus, setComposerFocus] = useState(0);
   /** 递增即让左栏展开当前选中项所在的组（新建 run 时用） */
   const [expandSignal, setExpandSignal] = useState(0);
+  const [query, setQuery] = useState("");
+  const [focusSearch, setFocusSearch] = useState(0);
+  // 窄屏（< lg）默认收起抽屉，否则它会盖住时间线
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= 1024,
+  );
   // 默认显示工具卡片；关掉就是"只看对话"模式，选择记在本地
   const [showTools, setShowTools] = useState<boolean>(() => {
     try {
@@ -116,6 +123,59 @@ export default function App() {
   const timeline = useMemo(() => buildTimeline(stream.events), [stream.events]);
 
   const canAct = Boolean(session?.authenticated) && current?.status === "waiting";
+
+  // j/k 用它决定顺序：跟左栏显示的完全一致（已归档 + 搜索过滤后）
+  const visibleRuns = useMemo(() => filterRuns(runs, archived, query), [runs, archived, query]);
+
+  const moveSelection = useCallback(
+    (delta: number) => {
+      if (visibleRuns.length === 0) return;
+      const index = visibleRuns.findIndex((row) => row.run_id === currentRef.current?.run_id);
+      const next =
+        index < 0
+          ? delta > 0
+            ? 0
+            : visibleRuns.length - 1
+          : Math.min(visibleRuns.length - 1, Math.max(0, index + delta));
+      setCurrent(visibleRuns[next] ?? null);
+    },
+    [visibleRuns],
+  );
+
+  // 键盘：j/k 选 run、⌘K 搜、Esc 退出输入或清空选中
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        !!target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setFocusSearch((value) => value + 1);
+        return;
+      }
+
+      if (event.key === "Escape") {
+        if (typing) {
+          target?.blur();
+          return;
+        }
+        setCurrent(null);
+        return;
+      }
+
+      if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+
+      if (event.key === "j" || event.key === "k") {
+        event.preventDefault();
+        moveSelection(event.key === "j" ? 1 : -1);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [moveSelection]);
 
   // 只有 run 模式有对话上下文；fanout / team 是任务型的，接着聊没意义
   const canContinue =
@@ -251,6 +311,14 @@ export default function App() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
+        <button
+          type="button"
+          aria-label="切换列表"
+          onClick={() => setSidebarOpen((value) => !value)}
+          className="rounded-md border border-line px-2 py-0.5 text-[12px] text-dim transition-colors hover:text-text lg:hidden"
+        >
+          ☰
+        </button>
         <span className="grid h-6 w-6 place-items-center rounded-md bg-gradient-to-br from-brand-from to-brand-to text-[11px] font-bold text-brand-ink shadow-[0_0_14px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]">
           A
         </span>
@@ -292,18 +360,38 @@ export default function App() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1">
-        <aside className="w-[282px] shrink-0 border-r border-line bg-panel/30">
+      <div className="relative flex min-h-0 flex-1">
+        {/* 窄屏是抽屉，lg 以上常驻；点条目后自动收起 */}
+        <aside
+          className={`${
+            sidebarOpen ? "flex" : "hidden"
+          } absolute inset-y-0 left-0 z-30 w-[282px] shrink-0 flex-col border-r border-line bg-panel shadow-xl lg:static lg:z-auto lg:flex lg:shadow-none`}
+        >
           <RunList
             runs={runs}
             currentRun={current?.run_id ?? null}
-            onSelect={setCurrent}
+            onSelect={(run) => {
+              setCurrent(run);
+              setSidebarOpen(false);
+            }}
             archived={archived}
             onArchive={archiveRun}
             onUnarchive={unarchiveRun}
             expandSignal={expandSignal}
+            query={query}
+            onQueryChange={setQuery}
+            focusSignal={focusSearch}
           />
         </aside>
+
+        {sidebarOpen && (
+          <button
+            type="button"
+            aria-label="关闭列表"
+            onClick={() => setSidebarOpen(false)}
+            className="absolute inset-0 z-20 bg-black/40 lg:hidden"
+          />
+        )}
 
         <main className="relative flex min-w-0 flex-1 flex-col">
           {/* 运行中的不确定进度条：给人的信号是"它还在动" */}
@@ -357,7 +445,10 @@ export default function App() {
             </div>
 
             {artifactsVisible && (
-              <ArtifactsPane artifacts={artifacts} onClose={() => setArtifactsOverride(false)} />
+              // 窄屏不挤占时间线：产物仍然内联在时间线里
+              <div className="hidden xl:flex">
+                <ArtifactsPane artifacts={artifacts} onClose={() => setArtifactsOverride(false)} />
+              </div>
             )}
           </div>
 

@@ -28,6 +28,25 @@ export function dayLabel(iso: string | null, now: Date = new Date()): string {
   return key.slice(5); // MM-DD
 }
 
+/** 左栏实际要显示的 run：去掉归档的，再按搜索词过滤（任务描述或 run_id） */
+export function filterRuns(
+  runs: RunSummaryRow[],
+  archived: string[],
+  query: string,
+): RunSummaryRow[] {
+  const archivedSet = new Set(archived);
+  const needle = query.trim().toLowerCase();
+
+  return runs.filter((run) => {
+    if (archivedSet.has(run.run_id)) return false;
+    if (!needle) return true;
+    return (
+      (run.task ?? "").toLowerCase().includes(needle) ||
+      run.run_id.toLowerCase().includes(needle)
+    );
+  });
+}
+
 /**
  * 按「今天 / 昨天 / 更早的日期」分组，保持传入顺序（新的在前）。
  *
