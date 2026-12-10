@@ -41,6 +41,7 @@ from server.store.checkpoints import (
 )
 from server.stream.translate import Translator
 from server.tools import build_default_tools
+from server.studio import case
 
 # Windows 控制台默认是 GBK，中文会变乱码。强制 UTF-8 输出。
 if sys.platform == "win32":
@@ -55,7 +56,7 @@ load_dotenv()
 app = typer.Typer(add_completion=False, help="LangGraph agent system (M0)")
 console = Console()
 
-LOG_DIR = Path("data/logs")
+LOG_DIR = Path(os.getenv("AGENT_LOG_DIR", "data/logs"))
 
 #: `_resume` 用它区分「没给决定」和「决定就是 None」
 _UNSET = object()
@@ -64,7 +65,7 @@ _UNSET = object()
 # --------------------------------------------------------------------------- #
 # 模型与配置
 # --------------------------------------------------------------------------- #
-def make_model(override: str | None = None):
+def make_model(override: str | None = None, *, max_retries: int = 2):
     """按环境变量构造一个 OpenAI 兼容的聊天模型。"""
     api_key = os.getenv("LLM_API_KEY")
     if not api_key:
@@ -86,7 +87,7 @@ def make_model(override: str | None = None):
         base_url=os.getenv("LLM_BASE_URL", "https://api.deepseek.com/v1"),
         temperature=float(os.getenv("LLM_TEMPERATURE", "0")),
         timeout=120,
-        max_retries=2,
+        max_retries=max_retries,
     )
 
 
@@ -114,6 +115,26 @@ def _existing_event_count(run_id: str) -> int:
         return 0
     with path.open(encoding="utf-8") as fh:
         return sum(1 for _ in fh)
+
+
+def _graph_for(workspace, run_id, model, saver, bus):
+    if workspace.resolve() == case.workspace_for(run_id):
+        from server.studio.recording import last_capture, run_handbook
+        from server.studio.rules import HANDBOOK, Handbook
+        path = LOG_DIR / f"{run_id}.jsonl"
+        last, verified = last_capture(path)
+        handbook = run_handbook(path)
+        if last is None and handbook is None:
+            handbook = Handbook(HANDBOOK.read_text(encoding="utf-8"))
+            bus.log("rules.snapshot", revision=handbook.revision, source=handbook.source)
+        capture = case.Capture(workspace, bus, last, verified)
+        prompt = case.PROMPT
+        if handbook:
+            prompt += ("\n先用 search_rules 核对这次修复涉及的项目约定。终答引用确实用过的本轮检索条款，"
+                       "在相应结论后标记【规则:query_id:条款编号】，将两个字段替换为工具返回的值。")
+        return build_agent(model=model, tools=case.case_tools(workspace, handbook, bus), system_prompt=prompt,
+                           checkpointer=saver, logger=bus, before_model=capture)
+    return build_agent(model=model, tools=_build_tools(workspace), checkpointer=saver, logger=bus)
 
 
 def _bus_for(run_id: str, stream: bool) -> tuple[EventBus, JsonlEventSink]:
@@ -253,9 +274,7 @@ async def _run(
 
     try:
         async with open_checkpointer(db_path or DEFAULT_DB) as saver:
-            graph = build_agent(
-                model=model, tools=_build_tools(workspace), checkpointer=saver, logger=bus
-            )
+            graph = _graph_for(workspace, run_id, model, saver, bus)
             await _drive(graph, inputs, config, translator, bus)
             pending = _pending_request(await graph.aget_state(config))
             # run 模式的结论就是最后那条 AI 消息（已经以 msg.completed 呈现），
@@ -322,12 +341,9 @@ async def _resume(
             ws = Path(workspace)
             bus, sink = _bus_for(run_id, stream)
             translator = Translator(bus)
-            graph = build_agent(
-                model=model or make_model(),
-                tools=_build_tools(ws),
-                checkpointer=saver,
-                logger=bus,
-            )
+            if checkpoint_id and ws.resolve() == case.workspace_for(run_id):
+                raise ValueError("案例历史版本可在 Studio 中回看。实时修复请从新副本开始。")
+            graph = _graph_for(ws, run_id, model or make_model(), saver, bus)
             config = thread_config(run_id)
             if checkpoint_id:
                 config["configurable"]["checkpoint_id"] = checkpoint_id
@@ -453,12 +469,7 @@ async def _chat(
             ws = Path(workspace)
             bus, sink = _bus_for(run_id, stream)
             translator = Translator(bus)
-            graph = build_agent(
-                model=model or make_model(),
-                tools=_build_tools(ws),
-                checkpointer=saver,
-                logger=bus,
-            )
+            graph = _graph_for(ws, run_id, model or make_model(), saver, bus)
             config = thread_config(run_id)
             snapshot = await graph.aget_state(config)
 
@@ -748,6 +759,19 @@ def run(
             run_id=run_id,
         )
     )
+
+
+@app.command()
+def studio(run_id: str | None = typer.Option(None, "--run-id")) -> None:
+    """在独立副本中录制一次打砖块修复。"""
+    from server.obs import is_valid_run_id
+    run_id = run_id or new_run_id()
+    if not is_valid_run_id(run_id):
+        raise typer.BadParameter("无效的 run ID")
+    _ensure_fresh_run_id(run_id)
+    model = make_model()
+    workspace = case.prepare(run_id)
+    asyncio.run(_run(case.TASK, workspace, 10, model, run_id=run_id, max_tokens=32000, stream=False))
 
 
 @app.command()

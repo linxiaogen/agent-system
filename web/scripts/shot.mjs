@@ -55,7 +55,7 @@ async function findBrowser(explicit) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-const url = args.url ?? "http://127.0.0.1:8000/";
+const url = args.url ?? "http://127.0.0.1:8000/?view=runs";
 const outPath = resolve(process.cwd(), args.out ?? "../.tmp/shots/app.png");
 const width = Number(args.width ?? 1920);
 const height = Number(args.height ?? 953);
@@ -107,7 +107,7 @@ try {
 
   // 等应用挂载（run 列表有内容）
   await page
-    .waitForFunction(() => document.querySelector("aside button") !== null, { timeout: 15_000 })
+    .waitForFunction(() => document.querySelector("aside button, .studio-frame") !== null, { timeout: 15_000 })
     .catch(() => problems.push("超时：run 列表一直是空的"));
 
   await sleep(Number(args.wait ?? 900));

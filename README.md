@@ -1,8 +1,38 @@
 # agent-system
 
-用 LangGraph 从零搭的 agent，CLI + Web（Web 在 M1 之后加入）。设计见 [DESIGN.md](DESIGN.md)。
+## Agent Studio 作品首版
 
-**当前进度：M6** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
+在仓库根目录运行 `agent web`，打开 [本机工作台](http://127.0.0.1:8000/)。
+首页包含一段真实模型修复打砖块的精选回放，免模型密钥即可发球、拖动挡板、
+重复一次碰撞，或选择时间线步骤对照两个版本的源码差异和独立验收结果。
+「上下文」显示每轮输入来源、估算值和平台用量，并附同一段真实历史的离线压缩试算。
+「规则依据」可以试查打砖块手册，点开命中或引用，在完整原文中查看高亮行。
+精选回放在修复完成后补录了一次真实规则问答。点击时间线中的「回答规则问题」可查看模型选中的条款、未引用的命中以及对应的验收结果。
+「独立试查规则」中的三个示例使用本地 BM25 检索和人工选定的引用，可离线查看。
+自定义全文检索使用 Web 后端。新建本机修复后，可在所选步骤点击「问 Agent」，
+模型从该次运行冻结的规则中选择引用。回答旁的验收数据取自提问时选中的代码步骤。
+原有工作台从右上角「运行历史」进入。
+
+![Agent Studio 修复版试玩与四项独立验收](docs/screenshots/agent-studio.png)
+
+本机重新录制需要 Node.js、模型配置及 Web 写入口的登录口令。点击「在新副本中修复」
+或运行 `agent studio`。每个案例只编辑独立工作区里的 `game.js`，独立验收器随应用分发。
+运行目录在 `AGENT_WORKSPACE_ROOT/.studio-work/<run_id>`，本机默认以当前目录为根。
+预览运行在独立 iframe 中。公开展示可静态托管精选回放和构建产物，现场执行面向本机受信任的使用者。
+静态站点将构建后的 `index.html` 放在站点根目录，将 `assets/` 放在 `/static/assets/`。
+
+在项目根目录用 `python -m scripts.export_studio data/logs/<run_id>.jsonl web/src/studio/featured.json`
+导出一段已完成的修复，再执行前端构建。导出内容包含案例源码、差异、验收记录和上下文统计；
+原始 prompt 与完整工具日志保存在本机。发布前应复核所选案例。
+问答随运行日志旁的 `<run_id>.questions/` 保存，导出回放时一并读取。
+规则手册位于 `server/studio/assets/rules.md`。修改后运行 `python -m scripts.evaluate_rules`
+查看 12 道标注题的检索结果，再用 `python -m scripts.export_rule_examples` 更新离线示例并构建前端。
+
+## LangGraph 学习路线与运行历史
+
+CLI 与 Web 的执行架构见 [DESIGN.md](DESIGN.md)。
+
+**学习里程碑 M0–M6** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
 持久化）、M2（人机暂停：审批 + 反问）、M3（`Send` 扇出）、M4（supervisor + 子图
 worker）、M5（custom 流 + 时间旅行）之后，加了**Web 界面**：回放 run 列表 / 事件时间线 /
 diff，配了口令还能登录发起 run、点审批、以及在同一 thread 里接着聊。

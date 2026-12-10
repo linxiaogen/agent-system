@@ -19,6 +19,7 @@ from langgraph.config import get_stream_writer
 from langgraph.types import interrupt
 
 from server.graph.policy import approval_reason, decision_status, pending_tool_calls
+from server.graph.context import select_context, settings_int
 from server.graph.state import AgentState
 from server.obs import dump_message, dump_messages
 
@@ -56,6 +57,8 @@ def make_call_model(
     model: Any,
     logger: Any,
     system_prompt: str = SYSTEM_PROMPT,
+    before_model: Callable | None = None,
+    schema_tokens: int = 0,
 ) -> Callable[..., Any]:
     """返回一个 LangGraph 节点函数（异步）。
 
@@ -64,6 +67,8 @@ def make_call_model(
     """
 
     async def call_model(state: AgentState, config: RunnableConfig | None = None) -> dict:
+        if before_model is not None:
+            await before_model(state)
         budget = dict(state["budget"])  # 没有 reducer，必须整份返回
         budget.setdefault("max_tokens", 0)
         budget.setdefault("tokens_used", 0)
@@ -77,6 +82,14 @@ def make_call_model(
 
         prompt = system_prompt.replace("__WORKSPACE__", state["workspace"])
         messages = [SystemMessage(content=prompt), *state["messages"]]
+        window = settings_int("AGENT_CONTEXT_WINDOW", 65536)
+        reserve = settings_int("AGENT_OUTPUT_RESERVE", 4096)
+        messages, context = select_context(messages, schema_tokens, max(1, window - reserve))
+        logger.log("context.selected", step=budget["steps_used"], **context)
+        if not context["fits"]:
+            reason = "必要上下文已超过输入窗口，请缩小任务范围或调整上下文配置。"
+            get_stream_writer()({"type": "budget.exhausted", "reason": reason})
+            return {"messages": [AIMessage(content=reason)], "budget": budget}
 
         logger.log(
             "llm.request",

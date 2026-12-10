@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>打砖块 · 规则问答设计 | Agent Studio</title>
+  <style>
+    :root { color-scheme: light; --paper:#f7f8fc; --ink:#1e243a; --muted:#576079; --line:#dce0ec; --accent:#4c41ad; --soft:#eeecff; --navy:#222a48; }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.65 "Segoe UI","Microsoft YaHei",system-ui,sans-serif }
+    button,a { font:inherit; -webkit-tap-highlight-color:transparent }
+    button { cursor:pointer }
+    button:focus-visible,a:focus-visible,summary:focus-visible { outline:3px solid #7363e0; outline-offset:3px }
+    h1,h2,h3,p { margin:0 }
+    button { color:inherit }
+    .wrap { width:min(1060px,calc(100% - 64px)); margin:auto }
+    header { border-bottom:1px solid var(--line); background:#fff }
+    .bar { display:flex; align-items:center; justify-content:space-between; min-height:58px; gap:12px }
+    .brand { font-size:18px; font-weight:700; letter-spacing:-.6px; display:flex; align-items:center; gap:10px }
+    .mark { display:inline-grid; grid-template-columns:repeat(2,7px); gap:2px; padding:8px; border-radius:9px; background:var(--navy) }
+    .mark i { width:7px; height:5px; background:#b2a9fa; border-radius:1px }
+    .mark i:nth-child(3) { background:#f2aa89 }
+    .subnav { color:var(--muted); font-size:13px; text-decoration:underline; text-underline-offset:4px }
+    .intro { padding:34px 0 22px }
+    .crumb { color:var(--accent); font-size:13px; font-weight:650; margin-bottom:4px }
+    h1 { font-size:clamp(29px,4.3vw,42px); line-height:1.3; letter-spacing:-.045em }
+    .intro p { margin-top:9px; color:var(--muted) }
+    .workspace { display:grid; grid-template-columns:240px minmax(0,1fr); border:1px solid var(--line); border-radius:16px; background:white; box-shadow:0 8px 30px #24294f08; overflow:hidden }
+    .side { background:#f1f2f8; border-right:1px solid var(--line); padding:22px 14px }
+    .side h2,.questions { margin:0 4px }
+    .side h2 { font-size:16px; padding:0 8px 12px }
+    .questions { display:grid; gap:6px }
+    .question { text-align:left; position:relative; width:100%; border:1px solid transparent; background:transparent; border-radius:8px; padding:9px 28px 9px 11px; font-weight:550 }
+    .question:hover { background:#e6e7f1 }
+    .question[aria-pressed=true] { background:white; color:var(--accent); border-color:#d8d4f3; box-shadow:0 2px 5px #21284908 }
+    .question[aria-pressed=true]::after { content:"›"; position:absolute; right:12px; font-size:20px; top:5px }
+    .panel { padding:24px 28px 23px; min-width:0 }
+    .panel h2 { font-size:clamp(18px,2.5vw,23px); line-height:1.48; letter-spacing:-.03em }
+    .response { margin:13px 0 19px }
+    .citation { color:var(--accent); background:var(--soft); border:0; border-radius:5px; font-size:13px; font-weight:650; padding:3px 8px; margin:4px 0 0 4px }
+    .citation:hover,.hit:hover { background:#e6e3fb }
+    .evidence { margin-bottom:19px }
+    .runs { display:flex; flex-wrap:wrap; gap:8px }
+    .run { flex:1 1 180px; padding:10px 13px; background:#f5f6fa; border-radius:8px }
+    .run span,.run small { display:block; font-size:12px; color:var(--muted) }
+    .run strong { font-size:19px }
+    .run.good { background:#edf5f2 }
+    .run.good strong { color:#185e4c }
+    .run.bad { background:#fbf0ea }
+    .run.bad strong { color:#934326 }
+    .panel h3 { font-size:14px; margin-bottom:8px }
+    .hits { display:grid; gap:7px }
+    .hit { display:grid; grid-template-columns:1fr auto; gap:3px 12px; align-items:center; text-align:left; width:100%; border:1px solid var(--line); background:white; padding:9px 12px; border-radius:8px }
+    .hit b { font-size:14px }
+    .hit small { grid-column:1; color:var(--muted); overflow-wrap:anywhere }
+    .hit span { grid-row:1/3; grid-column:2; color:var(--accent); font-size:13px }
+    .empty { background:#f4f5f9; border-radius:8px; padding:14px; color:var(--muted) }
+    .caption { font-size:13px; color:var(--muted); margin:10px 0 28px }
+    #plan { margin:0 0 44px; scroll-margin-top:18px }
+    #plan h2 { font-size:22px; margin:0 0 10px }
+    details { border-top:1px solid var(--line); padding:11px 0 }
+    details:last-child { border-bottom:1px solid var(--line) }
+    summary { cursor:pointer; font-weight:650; color:var(--navy) }
+    details p { color:var(--muted); max-width:88ch; margin:8px 0 4px }
+    dialog { position:fixed; inset:0 0 0 auto; width:min(570px,100%); height:100%; max-height:100%; max-width:100%; margin:0; padding:0; border:0; color:var(--ink); background:white; box-shadow:-14px 0 45px #171c3b25 }
+    dialog::backdrop { background:#1b234c64 }
+    dialog[open] { display:flex; flex-direction:column }
+    body:has(dialog[open]) { overflow:hidden }
+    .drawerHead { display:flex; justify-content:space-between; align-items:start; gap:12px; padding:22px; border-bottom:1px solid var(--line) }
+    .drawerHead h2 { font-size:21px }
+    .drawerHead p { color:var(--muted); font-size:13px; margin-top:4px }
+    #close { min-height:40px; padding:5px 12px; background:white; border:1px solid var(--line); border-radius:8px }
+    .document { overflow:auto; padding:14px 0 24px; overscroll-behavior:contain }
+    .docLine { display:grid; grid-template-columns:32px 1fr; gap:12px; padding:4px 20px; line-height:1.65; border-left:3px solid transparent; min-height:16px; white-space:pre-wrap; overflow-wrap:anywhere }
+    .docLine .num { font:12px/2 Consolas,monospace; text-align:right; color:var(--muted); user-select:none }
+    .docLine.marked { border-color:var(--accent); background:var(--soft) }
+    .docLine.heading { font-weight:650 }
+    @media(max-width:720px) {
+      .wrap { width:calc(100% - 28px) } .intro { padding:22px 0 16px }
+      .workspace { grid-template-columns:minmax(0,1fr) } .side { border-right:0; border-bottom:1px solid var(--line); padding:12px }
+      .side h2 { padding:0 0 6px; font-size:13px } .questions { display:flex; gap:4px; flex-wrap:wrap } .question { width:auto; font-size:13px; padding:6px 8px }
+      .question[aria-pressed=true]::after { content:none } .panel { padding:17px } .runs { gap:5px } .run { flex:1 1 110px; padding:8px }
+      .docLine { padding:4px 10px; grid-template-columns:24px 1fr; gap:8px }
+    }
+  </style>
+</head>
+<body>
+  <header><div class="bar wrap"><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Agent Studio</div><a class="subnav" href="#plan">查看实现设计 ↓</a></div></header>
+  <main class="wrap">
+    <section class="intro"><div class="crumb">打砖块 / 交互设计稿</div><h1>规则问答</h1><p>选择一个问题，点开回答中的条款，即可在完整文档里核对原文。</p></section>
+    <div class="workspace">
+      <aside class="side"><h2 id="examples">示例问题</h2><div id="questions" class="questions" role="group" aria-labelledby="examples"></div></aside>
+      <section class="panel" aria-labelledby="questionTitle">
+        <h2 id="questionTitle"></h2>
+        <div id="answer" class="response"></div>
+        <section id="evidence" class="evidence"><h3>现有录制中的验收结果</h3><div id="runs" class="runs"></div></section>
+        <h3 id="hitTitle">本次检索命中</h3><div id="hits" class="hits" aria-labelledby="hitTitle"></div>
+      </section>
+    </div>
+    <p class="caption">本页使用拟新增的规则文档和预写的检索、回答样例。验收数值取自已有修复回放。</p>
+    <section id="plan"><h2>首版实现设计</h2>
+      <details open><summary>在工作台的哪里用</summary><p>在现有的「验收、代码差异、上下文、工具」旁增加「规则依据」。本机实时运行可针对所选代码版本提问。精选回放按时间线展示当时的问题和检索结果，走到回答步骤才显示引用。旧回放显示「本次运行未记录规则检索」。</p></details>
+      <details><summary>规则如何入库和检索</summary><p>先给打砖块案例维护一份随代码评审的 Markdown 规则手册。本稿按计分、挡板和重新开局拟定条款，依据现有游戏注释与固定用例整理。用例单独提供执行证据。每个小节作为一个检索单元，保留文档标识、章节名和原文起止行。运行开始时冻结规则文档，使用全文内容哈希标记版本。</p><p>首版用本地 BM25，按中文字对和少量案例同义词匹配，最多返回三个过门槛的小节。对比直接提供完整规则手册的基线，记录命中率和送入模型的文本量。若改写问法频繁漏召，再用同一套问题评估加入向量检索的收益。</p></details>
+      <details><summary>回答如何引用，原文如何打开</summary><p>给案例 Agent 增加只读工具 search_rules。规则问答先检索，再把命中的段落编号、标题、原文和位置交给模型。回答引用本次问题的段落编号。服务端核对命中集合、文档版本与行号，并从冻结原文生成引用。无法核实的引用按依据不足处理。如果问题有两部分，仅回答有依据的部分。</p><p>每条命中都能打开完整规则文档。抽屉显示文件名、版本和行号，并定位、高亮命中行。回答所用的命中单独标记。代码行为从所选版本已完成的验收读取，缺少验收时提示「此版本尚未验证」。</p></details>
+      <details><summary>回放、上下文压缩与缺失原文</summary><p>每次问答记录问题编号、步骤序号、代码版本、查询、命中顺序、检索分数和最终引用。回放包按内容哈希保存一份完整规则原文，切换步骤时只展示该步及之前的证据。之后修改规则或离线打开回放，引用仍能定位当时的文字。</p><p>上下文压缩保留问题编号、文档版本与段落编号，需要时由工具按编号回读。若旧包缺少原文或校验失败，显示「此版本原文不可用」并保留已有定位信息。</p></details>
+      <details><summary>怎么验收这个设计</summary><p>准备 12 道带人工预期的小题，覆盖原句、口语改写、相似条款干扰、多条款与规则外提问。对有答案的问题统计前三条的命中情况，多条款题检查覆盖是否完整；对规则外问题单独检查是否给出了无依据的结论。相关段落能否支持回答，由人工逐条核对。</p><p>每个引用都应打开正确版本的完整原文并高亮对应行。再检查四条操作路径：未引用的命中能打开、规则变更后旧回放仍显示旧文、压缩后能重新取回依据、用键盘或手机能打开和关闭原文。</p></details>
+    </section>
+  </main>
+  <dialog id="source" aria-labelledby="sourceTitle" aria-describedby="position">
+    <div class="drawerHead"><div><h2 id="sourceTitle">打砖块规则手册</h2><p id="position"></p></div><button type="button" id="close" autofocus>关闭</button></div>
+    <div id="document" class="document" tabindex="0" role="region" aria-label="完整规则原文"></div>
+  </dialog>
+  <script>
+    const source = {
+      file: 'rules.md', revision: '示例稿 r1',
+      sections: [
+        { id: 'title', lines: ['# 打砖块规则手册'] },
+        { id: 'same', lines: ['## 1.1 单块砖的计分', '每击碎一块砖，加 10 分。', '连续两帧报告与同一块砖接触时，同一局内只计一次分。'] },
+        { id: 'distinct', lines: ['## 1.2 不同砖块的计分', '不同砖块分别计分。依次击碎两块不同的砖，共得 20 分。'] },
+        { id: 'paddle', lines: ['## 2 挡板移动', '向左操作时挡板左移，向右操作时挡板右移。'] },
+        { id: 'restart', lines: ['## 3 重新开局', '重新开始后，分数归零，已击碎的砖块记录清空。'] }
+      ]
+    };
+    const questions = [
+      { label: '同砖连续碰撞', title: '连续两帧碰到同一块砖，该得多少分？修好了吗？',
+        answer: '应该共得 10 分。修复后的同砖用例实得 10 分，符合该条规则。', cited: ['same'], hits: ['same','distinct'], check: '同砖连续碰撞', before: 20, after: 10, expected: 10 },
+      { label: '两块不同的砖', title: '如果碰到的是两块不同的砖，一共得多少分？',
+        answer: '两块不同的砖分别计分，一共得 20 分。这个用例在修复前后都通过了。', cited: ['distinct'], hits: ['distinct','same'], check: '依次击碎两砖', before: 20, after: 20, expected: 20 },
+      { label: '穿透球加成', title: '穿透球有分数倍率吗？',
+        answer: '在当前版本中没有检索到穿透球倍率的规则，无法确定是否有加成。', cited: [], hits: [] }
+    ];
+    const byId = id => document.getElementById(id);
+    const lines = [];
+    const sections = new Map();
+    for (const section of source.sections) {
+      if (lines.length) lines.push('');
+      const start = lines.length + 1;
+      lines.push(...section.lines);
+      sections.set(section.id, { start, end: lines.length, title: section.lines[0].replace(/^#+ /,'') });
+    }
+    function element(tag, text, className) {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+    function makeButton(label, className) {
+      const button = element('button', label, className);
+      button.type = 'button';
+      return button;
+    }
+    let trigger;
+    function openSource(id, button) {
+      const section = sections.get(id);
+      trigger = button;
+      byId('position').textContent = source.file + ' · ' + source.revision + ' · 高亮第 ' + section.start + '–' + section.end + ' 行';
+      byId('document').replaceChildren(...lines.map((text, index) => {
+        const number = index + 1;
+        const row = element('div', '', 'docLine');
+        row.classList.toggle('marked', number >= section.start && number <= section.end);
+        row.classList.toggle('heading', text.startsWith('#'));
+        const label = element('span', String(number), 'num');
+        label.setAttribute('aria-hidden','true');
+        row.append(label,element('span',text));
+        return row;
+      }));
+      byId('source').showModal();
+      byId('document').querySelector('.marked').scrollIntoView({block:'nearest'});
+    }
+    byId('close').onclick = () => byId('source').close();
+    byId('source').addEventListener('close', () => trigger?.focus());
+    function sourceButton(id, label, className) {
+      const button = makeButton(label, className);
+      button.setAttribute('aria-haspopup','dialog');
+      button.onclick = () => openSource(id, button);
+      return button;
+    }
+    function render(index) {
+      const item = questions[index];
+      [...byId('questions').children].forEach((el,i) => el.setAttribute('aria-pressed',String(i === index)));
+      byId('questionTitle').textContent = item.title;
+      byId('answer').textContent = item.answer + ' ';
+      for (const id of item.cited) {
+        byId('answer').append(sourceButton(id, '§ ' + sections.get(id).title + ' ↗', 'citation'));
+      }
+      byId('evidence').hidden = !item.check;
+      byId('runs').replaceChildren();
+      if (item.check) {
+        for (const [version,actual] of [['修复前 · fb24a5d',item.before],['修复后 · 90a5f80',item.after]]) {
+          const ok = actual === item.expected;
+          const card = element('div', '', 'run ' + (ok ? 'good' : 'bad'));
+          card.append(element('span',version),element('strong',actual + ' 分'),element('small',item.check + ' · ' + (ok ? '通过' : '未通过')));
+          byId('runs').append(card);
+        }
+      }
+      byId('hits').replaceChildren();
+      byId('hitTitle').textContent = '本次检索命中（' + item.hits.length + '）';
+      if (!item.hits.length) byId('hits').append(element('p','没有找到足以回答这个问题的规则。','empty'));
+      for (const id of item.hits) {
+        const section = sections.get(id);
+        const button = sourceButton(id, '', 'hit');
+        const state = item.cited.includes(id) ? '回答已引用' : '未引用';
+        button.append(element('b',section.title),element('small',source.file + ' · 第 ' + section.start + '–' + section.end + ' 行 · ' + state),element('span','查看原文 ↗'));
+        byId('hits').append(button);
+      }
+    }
+    questions.forEach((question,index) => {
+      const button = makeButton(question.label, 'question');
+      button.onclick = () => render(index);
+      byId('questions').append(button);
+    });
+    render(0);
+  </script>
+</body>
+</html>

@@ -11,3 +11,4 @@ key.txt
 build/
 dist/
 web/node_modules/
+.studio-work/

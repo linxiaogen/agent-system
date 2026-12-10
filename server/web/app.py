@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -195,6 +195,70 @@ def api_session(request: Request) -> dict[str, Any]:
         "write_enabled": auth.write_enabled(),
         "authenticated": auth.authenticated(request),
     }
+
+
+@app.post("/api/studio/runs", dependencies=[Depends(auth.require)])
+def start_studio_run() -> dict:
+    import os
+    import shutil
+    if not os.getenv("LLM_API_KEY") or not shutil.which("node"):
+        raise HTTPException(503, "实时修复需要配置模型并安装 Node.js。")
+    run_id = new_run_id()
+    runner.start_studio(run_id)
+    return {"run_id": run_id}
+
+
+@app.get("/api/studio/runs/{run_id}", dependencies=[Depends(auth.require)])
+def studio_recording(run_id: str) -> dict:
+    from server.studio.case import workspace_for
+    from server.studio.recording import project
+    _checked(run_id)
+    handle = runner.get(run_id)
+    if not workspace_for(run_id).is_dir() and (not handle or handle.kind != "studio"):
+        raise HTTPException(404, "找不到案例运行记录")
+    packet = project(runstore.event_path(run_id))
+    if runner.is_running(run_id):
+        packet["status"] = "running"
+    elif packet["status"] == "running":
+        packet["status"] = "failed"
+    return packet
+
+
+class RuleQuestion(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    step: int = Field(gt=0)
+
+
+@app.get("/api/studio/rules/search")
+def search_studio_rules(q: str = Query(min_length=1, max_length=500)) -> dict:
+    from server.studio.rules import HANDBOOK, Handbook
+    if not q.strip():
+        raise HTTPException(422, "请输入规则问题")
+    book = Handbook(HANDBOOK.read_text(encoding="utf-8"))
+    return {"search": book.search(q.strip()), "docs": {book.revision: book.source}}
+
+
+@app.post("/api/studio/runs/{run_id}/questions", dependencies=[Depends(auth.require)])
+async def ask_studio_rules(run_id: str, body: RuleQuestion) -> dict:
+    import os
+    from cli.main import make_model
+    from server.studio.questions import ask
+    if not body.question.strip():
+        raise HTTPException(422, "请输入规则问题")
+    packet = studio_recording(run_id)
+    step = next((s for s in packet["steps"] if s["seq"] == body.step and "anchor_seq" not in s), None)
+    if step is None:
+        raise HTTPException(404, "找不到所选步骤")
+    if not packet.get("rule_docs"):
+        raise HTTPException(409, "本次运行没有可核对的规则快照")
+
+    def configured_model():
+        if not os.getenv("LLM_API_KEY"):
+            raise RuntimeError("模型未配置")
+        return make_model()
+
+    query_id = await ask(runstore.event_path(run_id), packet, step, body.question.strip(), configured_model)
+    return {"query_id": query_id}
 
 
 @app.post("/api/auth/login")

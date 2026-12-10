@@ -352,7 +352,7 @@ export default function App() {
         <span className="grid h-6 w-6 place-items-center rounded-md bg-gradient-to-br from-brand-from to-brand-to text-[11px] font-bold text-brand-ink shadow-[0_0_14px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]">
           A
         </span>
-        <span className="text-[13.5px] font-semibold tracking-tight">agent-system</span>
+        <a href="/" className="text-[13.5px] font-semibold tracking-tight">Agent Studio</a>
         <span className={badgeClass}>{badge}</span>
         <span className="tnum text-[11.5px] text-dim/80">{runs.length} runs</span>
 

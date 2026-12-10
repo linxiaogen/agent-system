@@ -2,7 +2,11 @@
 .git
 .gitignore
 .venv
+.env
+key.txt
+*.key
 .tmp
+.studio-work
 data
 __pycache__
 *.pyc

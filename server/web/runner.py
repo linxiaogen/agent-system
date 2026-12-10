@@ -121,6 +121,10 @@ MODE_LIMITS: dict[str, tuple[int, int] | None] = {
 MODE_DEFAULT_N = {"fanout": 3, "team": 2}
 
 
+def start_studio(run_id: str) -> Handle:
+    return _spawn(run_id, [sys.executable, "-m", "cli.main", "studio", "--run-id", run_id], "studio")
+
+
 def start_run(
     *,
     task: str,

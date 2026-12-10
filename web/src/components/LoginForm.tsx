@@ -29,6 +29,8 @@ export function LoginForm({ onLogin }: Props) {
     >
       <input
         type="password"
+        name="password"
+        aria-label="工作台登录口令"
         value={password}
         onChange={(event) => setPassword(event.target.value)}
         placeholder="口令"

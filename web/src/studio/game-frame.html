@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:#151b38;color:#eef2ff;font:14px "Inter","Segoe UI","Microsoft YaHei UI",sans-serif}
+main{height:100%;display:flex;flex-direction:column;max-width:960px;margin:auto;padding:12px 4% 10px}
+header,footer,.scoreboard{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{padding:0 1px 8px;border-bottom:1px solid #394061}
+.wordmark{display:inline-flex;align-items:center;gap:10px;font:italic 900 clamp(19px,4.5vw,30px)/1 "Archivo Black","Arial Black",sans-serif;letter-spacing:-.055em;color:#fbf3cf}
+.wordmark i{width:6px;height:15px;background:#ffc583;transform:skew(-20deg);box-shadow:8px 0 #ae9cec;margin-right:7px}
+.scoreboard{gap:9px;color:#c2c6db;font-size:12px}
+#score{font:700 clamp(21px,4.3vw,29px)/1.15 "IBM Plex Mono",Consolas,monospace;color:#ffdc93;letter-spacing:.055em;font-variant-numeric:tabular-nums}
+canvas{display:block;flex:1;width:100%;min-height:0;touch-action:none;outline-offset:-2px}
+footer{border-top:1px solid #394061;padding-top:8px;color:#ccd0e4;font-size:12px}
+button{min-width:68px;min-height:32px;border:0;border-radius:5px;padding:5px 14px;background:#ffdc93;color:#2f261a;cursor:pointer;font:inherit;font-weight:650}
+button:hover{background:#ffebbd}
+button:focus-visible,canvas:focus-visible{outline:2px solid #ffdc93}
+@media(max-width:400px){main{padding:9px 4% 8px}.wordmark{gap:7px}footer{padding-top:6px}button{min-height:42px}}
+</style></head><body><main>
+<header><span class="wordmark"><i aria-hidden="true"></i>BRICKFALL</span><span class="scoreboard">得分 <b id="score" aria-live="polite">0000</b></span></header>
+<canvas tabindex="0" width="720" height="330" aria-label="打砖块游戏，左右方向键移动，空格发球，也可拖动挡板"></canvas>
+<footer><span id="hint">方向键或拖动挡板</span><button id="launch" type="button">发球</button></footer>
+</main><script>
+/* GAME_RULES */
+(() => {
+  const canvas = document.querySelector("canvas");
+  const ctx = canvas.getContext("2d");
+  const launch = document.querySelector("#launch");
+  const hint = document.querySelector("#hint");
+  const display = document.querySelector("#score");
+  const colors = ["#fa9c86", "#f6c575", "#b6a5ed", "#81b2ed", "#79cdbd"];
+  const cols = 9, rows = 5, width = 720, height = 330, paddleY = 303;
+  let state, ball, playing, lastTime = 0, key = "", lastContact = -1, frame = 0;
+
+  function reset() {
+    state = newGame();
+    playing = false; lastContact = -1;
+    ball = {x: width / 2, y: paddleY - 10, vx: 2.7, vy: -3.7};
+    launch.textContent = "发球";
+    hint.textContent = "方向键或拖动挡板";
+    paint();
+  }
+  function paint() {
+    ctx.clearRect(0, 0, width, height);
+    // The receding grid gives the paddle depth while leaving the ball easy to track.
+    const horizon = 194;
+    ctx.strokeStyle = "#2a3151";
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    for (let x = -width; x <= width * 2; x += 90) {
+      ctx.moveTo(width / 2 + (x - width / 2) * 0.15, horizon);
+      ctx.lineTo(x, height);
+    }
+    for (const y of [horizon, 201, 212, 230, 258, 296]) {
+      ctx.moveTo(0, y); ctx.lineTo(width, y);
+    }
+    ctx.stroke();
+    ctx.fillStyle = "#687097";
+    for (let i = 0; i < 26; i++) {
+      ctx.fillRect((i * 179 + 11) % width, (i * 53 + 7) % horizon, 1.5, 1.5);
+    }
+    for (let i = 0; i < cols * rows; i++) {
+      if (state.broken.includes(i)) continue;
+      const row = Math.floor(i / cols), x = 23 + (i % cols) * 75, y = 24 + row * 25;
+      ctx.fillStyle = "#0c1024"; ctx.fillRect(x + 2, y + 3, 69, 17);
+      ctx.fillStyle = colors[row]; ctx.beginPath(); ctx.roundRect(x, y, 69, 17, 2); ctx.fill();
+      ctx.fillStyle = "#ffffff70"; ctx.fillRect(x + 2, y + 1, 65, 2);
+      ctx.fillStyle = "#181e463a"; ctx.fillRect(x + 2, y + 13, 65, 3);
+    }
+    const left = state.paddle * width - 53;
+    ctx.fillStyle = "#e1e3fa"; ctx.beginPath(); ctx.roundRect(left, paddleY, 106, 8, 3); ctx.fill();
+    ctx.fillStyle = "#9295e6";
+    ctx.fillRect(left + 3, paddleY + 1, 8, 6); ctx.fillRect(left + 95, paddleY + 1, 8, 6);
+    ctx.fillStyle = "#ffdf931f"; ctx.beginPath(); ctx.arc(ball.x, ball.y, 10, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#ffdf93"; ctx.beginPath(); ctx.arc(ball.x, ball.y, 5.5, 0, Math.PI * 2); ctx.fill();
+    const score = String(state.score).padStart(4, "0");
+    if (display.textContent !== score) display.textContent = score;
+  }
+  function tick(time) {
+    if (!playing) return;
+    const rate = Math.min(Math.max((time - lastTime) / 16.67, 0.25), 2);
+    lastTime = time;
+    if (key) movePaddle(state, key);
+    ball.x += ball.vx * rate; ball.y += ball.vy * rate;
+    if (ball.x < 6 || ball.x > width - 6) ball.vx = ball.x < 6 ? Math.abs(ball.vx) : -Math.abs(ball.vx);
+    if (ball.y < 6) ball.vy = Math.abs(ball.vy);
+    if (ball.vy > 0 && ball.y >= paddleY - 6 && ball.y <= paddleY + 10 && Math.abs(ball.x - state.paddle * width) <= 59) {
+      ball.vy = -Math.abs(ball.vy); ball.vx = (ball.x - state.paddle * width) / 15 || 0.8;
+    }
+    let contact = -1;
+    for (let i = 0; i < cols * rows; i++) {
+      if (state.broken.includes(i) && i !== lastContact) continue;
+      const x = 23 + (i % cols) * 75, y = 24 + Math.floor(i / cols) * 25;
+      if (ball.x >= x - 5 && ball.x <= x + 74 && ball.y >= y - 5 && ball.y <= y + 22) {
+        hitBrick(state, i);
+        if (i !== lastContact) ball.vy *= -1;
+        contact = i; break;
+      }
+    }
+    lastContact = contact;
+    paint();
+    if (ball.y > height + 8 || state.broken.length === rows * cols) {
+      playing = false; hint.textContent = ball.y > height ? "球落下了" : "全部清除";
+      launch.textContent = "重新开始"; return;
+    }
+    frame = requestAnimationFrame(tick);
+  }
+  function start() {
+    if (playing) { playing = false; cancelAnimationFrame(frame); launch.textContent = "继续"; return; }
+    if (ball.y > height || state.broken.length === rows * cols) reset();
+    playing = true; lastTime = performance.now(); launch.textContent = "暂停";
+    canvas.focus(); frame = requestAnimationFrame(tick);
+  }
+  document.addEventListener("keydown", e => {
+    if (!["ArrowLeft","ArrowRight"," "].includes(e.key)) return;
+    e.preventDefault();
+    if (e.key === " ") { if (!e.repeat) start(); return; }
+    key = e.key === "ArrowLeft" ? "left" : "right";
+    if (!playing) { movePaddle(state, key); ball.x = state.paddle * width; paint(); }
+  });
+  document.addEventListener("keyup", () => { key = ""; });
+  window.addEventListener("blur", () => { key = ""; });
+  function drag(e) {
+    const box = canvas.getBoundingClientRect();
+    state.paddle = Math.max(.09, Math.min(.91, (e.clientX - box.left) / box.width));
+    if (!playing) ball.x = state.paddle * width;
+    paint();
+  }
+  canvas.addEventListener("pointerdown", e => { canvas.setPointerCapture(e.pointerId); drag(e); });
+  canvas.addEventListener("pointermove", e => { if (canvas.hasPointerCapture(e.pointerId)) drag(e); });
+  launch.onclick = start;
+  window.addEventListener("message", e => {
+    if (e.source !== parent) return;
+    if (e.data === "studio:ping") { parent.postMessage({type:"studio:ready"}, "*"); return; }
+    if (e.data !== "studio:collision") return;
+    cancelAnimationFrame(frame); reset(); hitBrick(state, 38); hitBrick(state, 38);
+    ball = {...ball, x: 216, y: 152}; paint();
+    hint.textContent = "同一块砖 · 连续两帧接触";
+    parent.postMessage({type:"studio:observed",score:state.score},"*");
+  });
+  reset();
+  new ResizeObserver(() => {
+    const rect = canvas.getBoundingClientRect();
+    const density = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(rect.width * density));
+    const h = Math.max(1, Math.round(rect.height * density));
+    if (w === canvas.width && h === canvas.height) return;
+    canvas.width = w; canvas.height = h;
+    ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
+    paint();
+  }).observe(canvas);
+  parent.postMessage({type:"studio:ready"},"*");
+})();
+</script></body></html>
