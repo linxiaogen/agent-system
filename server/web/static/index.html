@@ -66,6 +66,8 @@
   .card.ok { border-left-color: var(--green); }
   .card.fail { border-left-color: var(--red); }
   .card.warn { border-left: 3px solid var(--yellow); background: #241f14; }
+  .card.summary { border-left: 3px solid var(--green); background: #14201a; }
+  .card.tool .out, .card.summary .out { font-family: ui-monospace, Consolas, monospace; }
   .card .name { color: var(--cyan); font-weight: 600; }
   .card .dur { color: var(--dim); font-size: 11px; float: right; }
   pre.out {
@@ -133,6 +135,11 @@
   </section>
 </main>
 <script>
+const preview = (value, limit) => {
+  const flat = String(value == null ? "" : value).replace(/\n/g, " ⏎ ");
+  return flat.length > limit ? flat.slice(0, limit) + "…" : flat;
+};
+
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
@@ -146,6 +153,8 @@ let streamBubble = null;      // 正在追加 token 的气泡
 const toolCards = new Map();  // call_id -> {card, name}
 let session = {write_enabled: false, authenticated: false};
 let ended = false;            // 这次回放是否已经跑到终点（决定 onerror 要不要报"中断"）
+let currentMode = "run";
+const INTERNAL_NODES = new Set(["supervisor", "planner", "worker", "reduce"]);
 
 
 function fmtTime(iso) {
@@ -188,6 +197,10 @@ function render(event) {
   }
 
   if (type === "msg.delta") {
+    // 内部节点的 token 是拆任务/评审用的 JSON，不是正文；由专门事件表达。
+    // 双重保险：老日志没有 node 字段，就按运行模式判断（team/fanout 从不流式出正文）。
+    if (INTERNAL_NODES.has(data.node)) return;
+    if (currentMode === "team" || currentMode === "fanout") return;
     if (!streamBubble) {
       const wrap = el("div", "ev");
       streamBubble = el("div", "bubble agent");
@@ -295,6 +308,72 @@ function render(event) {
     return;
   }
 
+  // ---- 扇出 / 团队（M3 / M4）：这些事件是图里主动发的，必须单独渲染 ----
+  if (type === "fanout.planned" || type === "team.planned") {
+    const isTeam = type === "team.planned";
+    const items = isTeam ? (data.assignments || []) : (data.subtasks || []);
+    const head = isTeam
+      ? "👥 派活（第 " + data.round + " 轮，" + items.length + " 个 worker）"
+      : "⤴ 拆成 " + items.length + " 路并发";
+    const {node, box} = card("", el("span", "name", head));
+    const list = el("div", "out");
+    items.forEach((item, index) => {
+      const text = isTeam ? (item.role + "：" + item.brief) : item;
+      list.appendChild(el("div", null, (index + 1) + ". " + text));
+    });
+    box.appendChild(list);
+    push(timeline, node);
+    return;
+  }
+
+  if (type === "worker.result" || type === "team.worker") {
+    const isTeam = type === "team.worker";
+    const head = isTeam
+      ? "├ [" + data.index + "] " + data.role + "  · 第" + data.round + "轮"
+        + " steps=" + data.steps + " tools=" + data.tools
+      : "├ [" + data.index + "] " + preview(data.subtask, 40);
+    const {node, box} = card(data.stopped ? "fail" : "tool", el("span", "name", head));
+    if (data.stopped) box.appendChild(el("div", "meta", "⚠ 预算耗尽，这份调研不算数"));
+    box.appendChild(el("pre", "out", data.text || ""));
+    if (data.duration_ms != null) {
+      box.appendChild(el("div", "meta", data.duration_ms + "ms"));
+    }
+    push(timeline, node);
+    return;
+  }
+
+  if (type === "team.review") {
+    const ok = data.verdict === "accept";
+    const {node, box} = card(ok ? "ok" : "warn", el("span", "name",
+      "🔍 评审（第 " + data.round + " 轮）：" + (ok ? "通过" : "要返工")));
+    if (data.feedback) box.appendChild(el("pre", "out", data.feedback));
+    push(timeline, node);
+    return;
+  }
+
+  if (type === "team.revise") {
+    const items = data.assignments || [];
+    const {node, box} = card("warn", el("span", "name",
+      "↻ 再派 " + items.length + " 份补充调研（第 " + data.round + " 轮）"));
+    push(timeline, node);
+    return;
+  }
+
+  if (type === "team.accepted" || type === "fanout.joined") {
+    const text = type === "team.accepted"
+      ? "✅ 收尾" + (data.forced ? "（轮数到顶，强制收尾）" : "")
+      : "└ 收齐 " + data.count + " 路结论，汇总中…";
+    push(timeline, el("div", "status", text));
+    return;
+  }
+
+  if (type === "run.summary") {
+    const {node, box} = card("summary", el("span", "name", "结论"));
+    box.appendChild(el("pre", "out", data.text || ""));
+    push(timeline, node);
+    return;
+  }
+
   if (type === "run.paused") {
     ended = true;
     const line = el("div", "status warn", "— 已暂停，等你审批或回答 —");
@@ -328,6 +407,7 @@ function render(event) {
 function openRun(run) {
   if (source) source.close();
   currentRun = run.run_id;
+  currentMode = run.mode || "run";
   document.getElementById("cur").textContent = run.run_id;
   document.getElementById("status").textContent = (run.mode || "run") + " · " + (run.status || "?");
   document.getElementById("history").style.display = "none";

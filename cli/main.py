@@ -250,6 +250,8 @@ async def _run(
             )
             await _drive(graph, inputs, config, translator, bus)
             pending = _pending_request(await graph.aget_state(config))
+            # run 模式的结论就是最后那条 AI 消息（已经以 msg.completed 呈现），
+            # 不额外发 run.summary，免得网页上出现两遍
             bus.emit(
                 "run.paused" if pending is not None else "run.finished",
                 usage=translator.usage,
@@ -457,10 +459,12 @@ async def _fanout(
                 usage=translator.usage,
             )
             await _drive(graph, inputs, config, translator, bus)
-            bus.emit("run.finished", usage=translator.usage)
             snapshot = await graph.aget_state(config)
             findings = list(snapshot.values.get("findings") or [])
             summary = str(snapshot.values.get("summary") or "")
+            if summary:
+                bus.emit("run.summary", text=summary, findings=len(findings))
+            bus.emit("run.finished", usage=translator.usage)
     finally:
         sink.close()
 
@@ -532,10 +536,12 @@ async def _team(
                 usage=translator.usage,
             )
             await _drive(graph, inputs, config, translator, bus)
-            bus.emit("run.finished", usage=translator.usage)
             snapshot = await graph.aget_state(config)
             summary = str(snapshot.values.get("summary") or "")
             results = list(snapshot.values.get("results") or [])
+            if summary:
+                bus.emit("run.summary", text=summary, findings=len(results))
+            bus.emit("run.finished", usage=translator.usage)
     finally:
         sink.close()
 

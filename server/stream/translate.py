@@ -28,6 +28,11 @@ from server.events import EventBus
 #: ``artifact`` 里这些键单独成事件，不塞进 ``tool.result`` 的数据里
 _ARTIFACT_KEYS = {"diff", "path", "kind"}
 
+#: 这些节点的输出是**内部协议**（拆任务的 JSON、评审 JSON），不是给用户看的正文。
+#: 它们的 token 不转成 msg.delta——否则网页上会出现一坨原始 JSON。
+#: 对应的人类可读信息由 fanout.planned / team.worker / team.review 等事件承载。
+_INTERNAL_NODES = {"supervisor", "planner", "worker", "reduce"}
+
 
 class Translator:
     """一条 run 一个实例：持有累计 usage 与最后一段回答文本。"""
@@ -66,13 +71,16 @@ class Translator:
     # messages：模型 token 增量
     # ------------------------------------------------------------------ #
     def _on_message_chunk(self, payload: Any) -> None:
-        chunk, _meta = payload if isinstance(payload, tuple) else (payload, None)
+        chunk, meta = payload if isinstance(payload, tuple) else (payload, None)
         # messages 流里 ToolMessage 也会混进来，工具输出由 updates 分支负责
         if not isinstance(chunk, AIMessageChunk):
             return
+        node = meta.get("langgraph_node") if isinstance(meta, dict) else None
+        if node in _INTERNAL_NODES:
+            return
         text = chunk.content
         if isinstance(text, str) and text:
-            self.bus.emit("msg.delta", text=text)
+            self.bus.emit("msg.delta", text=text, node=node)
 
     # ------------------------------------------------------------------ #
     # updates：节点跑完的输出
