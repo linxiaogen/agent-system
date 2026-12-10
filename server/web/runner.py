@@ -47,6 +47,24 @@ class Handle:
     exited_at: float | None = None
 
 
+class CapacityError(RuntimeError):
+    """同时在跑的 run 已经到顶。调用方（Web）把它翻译成 429。"""
+
+
+def max_parallel() -> int:
+    """同时最多几个子进程。登录用户能无限发起，没有上限就等于给自己开 fork 炸弹。"""
+    try:
+        return max(1, int(os.getenv("AGENT_MAX_RUNS", "4")))
+    except ValueError:
+        return 4
+
+
+def active_count() -> int:
+    """当前真在跑的进程数（已经退出的不算，否则上限会越跑越少）。"""
+    _prune()
+    return sum(1 for handle in _PROCS.values() if handle.proc.poll() is None)
+
+
 _PROCS: dict[str, Handle] = {}
 
 #: 子进程退出后再留这么久：日志可能还在 flush，办完就回收
@@ -95,6 +113,12 @@ def _spawn(run_id: str, argv: list[str], kind: str) -> Handle:
     # 第二道闸：run_id 会拼进日志路径，即便调用方漏了校验，这里也不允许穿越
     if not is_valid_run_id(run_id):
         raise ValueError(f"非法 run_id：{run_id!r}")
+
+    # 所有形态（run / fanout / team / studio / resume / chat）都从这里起进程，
+    # 所以并发上限放在这一个收口处，不用在每个接口上各写一遍。
+    limit = max_parallel()
+    if active_count() >= limit:
+        raise CapacityError(f"同时在跑的 run 已达上限（{limit}），等其中一个结束再发起")
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     log_path = OUT_DIR / f"{run_id}.{kind}.out"

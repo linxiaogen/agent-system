@@ -325,6 +325,21 @@ $env:AGENT_WEB_PASSWORD='自己定一个'
 - **单 worker**，写死的。run 的子进程注册表在内存里，多 worker 会各管一半，取消和审批会打到错的进程上。
 - **口令必填**。`AGENT_WEB_PASSWORD` 是 compose 的必填变量，没设直接拒绝启动——没有默认口令的写入口等于把 RCE 挂在网上。口令放在 `.env` 里（compose 也从那里读变量）。
 
+另外两条可调项：
+
+- **`AGENT_MAX_RUNS`（默认 4）**：所有形态（run / team / fanout / studio / resume / chat）
+  共用一个子进程池，到顶返回 429。登录用户本来能无限发起，这个上限就是防 fork 炸弹的那道闸。
+- **构建期包源**：默认走官方 npm / PyPI，网络慢时可以换，不改默认行为：
+
+  ```powershell
+  docker compose build `
+    --build-arg NPM_REGISTRY=https://registry.npmmirror.com `
+    --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+  ```
+
+登录 cookie 会按实际协议自动加 `Secure`（反代看 `X-Forwarded-Proto`，取最左边那个值），
+所以同一份代码在本地 http 和线上 https 都能用——本地加了 Secure 浏览器就不回传，会直接登不上。
+
 要域名和 HTTPS，带上 Caddy：
 
 ```powershell

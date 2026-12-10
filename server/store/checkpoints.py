@@ -13,6 +13,7 @@ LangGraph 都会把 State 快照写进 SQLite，按 ``thread_id`` 组织。所�
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,8 +21,9 @@ from typing import Any
 
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-#: 默认库文件。两套数据（快照 + 将来的事件库）都放 ``data/``，见 DESIGN.md §10
-DEFAULT_DB = Path("data/agent.db")
+#: 默认库文件。两套数据（快照 + 事件日志）都放 ``data/``，见 DESIGN.md §10。
+#: 容器里用 ``AGENT_DB_PATH`` 指到挂载卷上（Dockerfile 一直设着它，之前没人读）。
+DEFAULT_DB = Path(os.getenv("AGENT_DB_PATH", "data/agent.db"))
 
 
 @asynccontextmanager

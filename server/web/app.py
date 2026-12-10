@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -49,6 +49,13 @@ app = FastAPI(
 )
 
 
+@app.exception_handler(runner.CapacityError)
+def _capacity_error(_request: Request, exc: runner.CapacityError) -> JSONResponse:
+    """并发到顶：所有 spawn 的地方（run / team / fanout / studio / resume / chat）
+    都会抛这一个异常，在这里统一翻译成 429，不用每个接口各写一遍。"""
+    return JSONResponse(status_code=429, content={"detail": str(exc)})
+
+
 # --------------------------------------------------------------------------- #
 # 读取接口
 # --------------------------------------------------------------------------- #
@@ -61,6 +68,17 @@ def _checked(run_id: str) -> str:
     if not is_valid_run_id(run_id):
         raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
     return run_id
+
+
+def _is_https(request: Request) -> bool:
+    """这个请求是不是走的 HTTPS（直连或反代）。
+
+    反代（Caddy）到应用这一段是明文，真实协议只在 X-Forwarded-Proto 里；
+    而 uvicorn 的 ``--proxy-headers`` 只信任 127.0.0.1 来的转发，容器里反代的
+    源地址是桥接网段，所以这里自己看头，不依赖那一层。
+    """
+    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    return forwarded == "https" or request.url.scheme == "https"
 
 
 @app.get("/api/runs")
@@ -281,6 +299,9 @@ def api_login(body: LoginBody, request: Request, response: Response) -> dict[str
         httponly=True,
         samesite="lax",
         max_age=auth.TTL_SECONDS,
+        # 走 HTTPS 时必须带 Secure，否则这张会话票据会跟着明文请求一起发出去。
+        # 默认的本地 http 又不能加（加了浏览器就不回传了），所以按实际协议判断。
+        secure=_is_https(request),
     )
     return {"ok": True}
 

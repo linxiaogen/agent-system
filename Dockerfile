@@ -3,10 +3,14 @@
 # 单独一个阶段的好处：Node 工具链和 node_modules 不会进最终镜像。
 FROM node:22-alpine AS web
 
+# 构建期的包源。默认走官方源；在拉取慢的网络里可以覆盖，不影响默认行为：
+#   docker compose build --build-arg NPM_REGISTRY=https://registry.npmmirror.com
+ARG NPM_REGISTRY=https://registry.npmjs.org
+
 WORKDIR /web
 # 先拷 lockfile 再装，依赖没变就命中缓存
 COPY web/package.json web/package-lock.json ./
-RUN npm ci
+RUN npm config set registry "$NPM_REGISTRY" && npm ci
 
 COPY web/ ./
 # vite.config 里的 outDir 指向仓库内的 static 目录，镜像里改成独立目录，
@@ -33,7 +37,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends nodejs && rm -r
 COPY pyproject.toml README.md ./
 COPY cli ./cli
 COPY server ./server
-RUN pip install --no-cache-dir ".[web]"
+# 同上：默认官方 PyPI，网络慢时可覆盖
+#   docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+ARG PIP_INDEX_URL=https://pypi.org/simple
+RUN pip install --no-cache-dir --index-url "$PIP_INDEX_URL" ".[web]"
 
 # 用刚构建的产物覆盖仓库里提交的那份，保证镜像里的前端和源码一致
 COPY --from=web /web/dist/ ./server/web/static/

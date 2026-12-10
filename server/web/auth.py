@@ -24,7 +24,22 @@ TTL_SECONDS = 12 * 3600
 
 _MAX_FAILS = 5
 _FAIL_WINDOW = 300
+#: 最多记住多少个客户端。超过就顺手把过期的清掉——
+#: 否则公网长期被扫，这个 dict 只增不减（每个来源 IP 一条，永远不释放）。
+_MAX_TRACKED_CLIENTS = 2000
 _fails: dict[str, list[float]] = {}
+
+
+def _prune_fails(now: float) -> None:
+    """把过期的失败记录清掉；只在表变大时做，平常不付这个成本。"""
+    if len(_fails) <= _MAX_TRACKED_CLIENTS:
+        return
+    for client, stamps in list(_fails.items()):
+        fresh = [stamp for stamp in stamps if now - stamp < _FAIL_WINDOW]
+        if fresh:
+            _fails[client] = fresh
+        else:
+            _fails.pop(client, None)
 
 
 def password() -> str | None:
@@ -66,6 +81,7 @@ def login(password_in: str, client: str) -> str:
         raise HTTPException(status_code=403, detail="服务端没配置 AGENT_WEB_PASSWORD，写接口关闭")
 
     now = time.time()
+    _prune_fails(now)
     recent = [stamp for stamp in _fails.get(client, []) if now - stamp < _FAIL_WINDOW]
     if len(recent) >= _MAX_FAILS:
         _fails[client] = recent
