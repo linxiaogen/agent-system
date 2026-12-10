@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "shot": "node scripts/shot.mjs",
+    "shot:cdp": "node scripts/cdp-shot.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

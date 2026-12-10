@@ -4,6 +4,8 @@ import type { RunMode } from "../types";
 
 interface Props {
   disabled: boolean;
+  /** 服务端是否配了口令。false = 写接口整体关闭；true 但未登录 = 只是没登录 */
+  writeEnabled?: boolean;
   /** 递增这个值就聚焦输入框（"新对话"按钮用） */
   focusToken?: number;
   onCreate: (body: {
@@ -24,7 +26,7 @@ const field =
   "rounded-md border border-line bg-bg px-2.5 py-1.5 text-[12.5px] outline-none " +
   "transition-colors focus:border-accent/60";
 
-export function Composer({ disabled, focusToken = 0, onCreate }: Props) {
+export function Composer({ disabled, writeEnabled = false, focusToken = 0, onCreate }: Props) {
   const [task, setTask] = useState("");
   const [mode, setMode] = useState<RunMode>("run");
   const [n, setN] = useState(2);
@@ -37,9 +39,21 @@ export function Composer({ disabled, focusToken = 0, onCreate }: Props) {
   }, [focusToken]);
 
   if (disabled) {
+    // 两种"不能发"是完全不同的原因，混成一句话会让人去查服务端配置
+    // （真机上就这样被误导过：口令明明配了，提示却说没配）
     return (
       <div className="border-t border-line bg-panel/50 px-5 py-3 text-[12px] text-dim">
-        只读模式：服务端没配 <code className="text-text">AGENT_WEB_PASSWORD</code>，或者你还没登录。
+        {writeEnabled ? (
+          <>
+            只读模式：还没有登录 —— 点右上角<code className="mx-1 text-text">登录</code>
+            后就可以发起 run、审批和接着聊。
+          </>
+        ) : (
+          <>
+            只读模式：服务端没配 <code className="text-text">AGENT_WEB_PASSWORD</code>，
+            写接口整体关闭（只能回放）。
+          </>
+        )}
       </div>
     );
   }

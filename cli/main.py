@@ -1,6 +1,7 @@
-"""CLI：M0/M1 的唯一交互面。
+"""CLI：整个项目**唯一的执行入口**。
 
-它直接调图（不走 HTTP），和将来的 Web 共用同一套 graph + tools + 事件流。
+所有形态（run / fanout / team / studio / chat / resume / replay）都在这里起，
+Web 只是 spawn 一个 CLI 子进程，所以执行语义只有一份。
 
 两条纪律：
 
@@ -53,7 +54,7 @@ if sys.platform == "win32":
 
 load_dotenv()
 
-app = typer.Typer(add_completion=False, help="LangGraph agent system (M0)")
+app = typer.Typer(add_completion=False, help="LangGraph agent system")
 console = Console()
 
 LOG_DIR = Path(os.getenv("AGENT_LOG_DIR", "data/logs"))
@@ -907,11 +908,11 @@ def web(
     console.print(
         Panel(
             f"http://{host}:{port}\n\n"
-            "只读：run 列表、事件回放（SSE）、快照历史。\n"
-            f"配了 AGENT_WEB_PASSWORD 才能登录发起 run / 审批（当前："
-            f"{'已配' if os.getenv('AGENT_WEB_PASSWORD') else '未配，写接口关闭'}）。\n"
+            f"读：run 列表、事件回放（SSE）、快照历史——不需要口令。\n"
+            f"写（发起 run / 审批 / 接着聊 / 取消）：当前"
+            f"{'已开启，需登录' if os.getenv('AGENT_WEB_PASSWORD') else '[yellow]关闭[/yellow]（未设 AGENT_WEB_PASSWORD）'}。\n"
             f"数据来源：data/logs/*.jsonl 与 {DEFAULT_DB}",
-            title="[green]回放界面",
+            title="[green]工作台",
             border_style="green",
         )
     )

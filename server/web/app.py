@@ -1,11 +1,21 @@
-"""只读回放 Web 应用（FastAPI）。
+"""Web 应用（FastAPI）：**默认只读，配了口令才可写**。
 
-**只读**是刻意的设计决定，不是还没做完：
+两种状态由 ``AGENT_WEB_PASSWORD`` 决定，代码里没有"半开"的中间态：
 
-``run_command`` 能跑任意命令，审批（M2）背后是``interrupt()`` + checkpoint，
-要放到公网上得先有一层鉴权和容器隔离。在那些到位之前，Web 只做「看」：
-列出 run、回放事件、看快照历史。**没有任何能发起 run 的接口**——写接口一个都没有，
-``POST /api/runs`` 会直接 405。
+- **没配口令（默认）**：只有读接口——run 列表、事件回放（SSE）、快照历史。
+  所有写接口一律 403，不是 405：路由是存在的，只是守卫拒绝。
+- **配了口令**：可登录发起 run / fanout / team、审批挂起的调用、在同一 thread
+  里接着聊、取消正在跑的子进程。
+
+写接口的安全靠三条边界（DESIGN.md §9），缺一条都别想上公网：
+
+1. ``auth.require``：单口令 → HMAC 签名 cookie，登录失败按 IP 限流；
+2. ``runner.resolve_workspace``：workspace 必须落在 ``AGENT_WORKSPACE_ROOT`` 之下；
+3. Web **不亲自跑图**：``POST /api/runs`` 只 spawn 一个 ``python -m cli.main``
+   子进程，进程隔离、崩了不带走 Web，事件照旧写 JSONL、SSE 直接 tail。
+
+即便如此它**仍不是公网就绪**：没有 TLS、没有按用户的权限、没有按 run 的容器隔离。
+上线前要补的清单在 DESIGN.md §9/§10。
 
 启动：``agent web``（默认只绑 127.0.0.1）
 """

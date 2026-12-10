@@ -28,7 +28,14 @@ export function ToolCard({ name, args, result, pending = false }: Props) {
   }, [result]);
 
   const ok = result?.ok ?? true;
-  const hasDiff = Boolean(result && /^(---|\+\+\+|@@)/m.test(result.output));
+  // 必须同时有 hunk 头（@@ -a,b +c,d @@）和 +++ 文件头才算 unified diff。
+  // 只看"以 --- 开头"会把 run_command 的输出当成 diff——它的结果正是
+  // `exit_code: 0` 后面跟 `--- stdout ---`，会被错标成新增/删除。
+  const hasDiff = Boolean(
+    result &&
+      /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m.test(result.output) &&
+      /^\+\+\+ /m.test(result.output),
+  );
   const lines = result ? result.output.split("\n").length : 0;
 
   return (

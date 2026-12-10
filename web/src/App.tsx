@@ -462,6 +462,7 @@ export default function App() {
                 blocks={timeline.blocks}
                 canAct={canAct}
                 waiting={liveStatus === "waiting"}
+                finished={liveStatus === "finished" || liveStatus === "failed"}
                 showTools={showTools}
                 hasRun={Boolean(current)}
                 onRetry={retry}
@@ -493,6 +494,7 @@ export default function App() {
           ) : (
             <Composer
               disabled={!session?.authenticated}
+              writeEnabled={Boolean(session?.write_enabled)}
               focusToken={composerFocus}
               onCreate={create}
             />

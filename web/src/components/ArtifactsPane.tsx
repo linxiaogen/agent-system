@@ -36,8 +36,11 @@ export function ArtifactsPane({ artifacts, onClose }: Props) {
 
         {artifacts.map((artifact) => {
           const open = openPath === artifact.path;
-          const added = artifact.diff.split("\n").filter((line) => line.startsWith("+")).length;
-          const removed = artifact.diff.split("\n").filter((line) => line.startsWith("-")).length;
+          // 只数真正变动的行：`+++ b/x` / `--- a/x` 是 unified diff 的文件头，
+          // 不排除掉就会把「新建一个只有 1 行的文件」显示成 +2 -1。
+          const lines = artifact.diff.split("\n");
+          const added = lines.filter((line) => line.startsWith("+") && !line.startsWith("+++")).length;
+          const removed = lines.filter((line) => line.startsWith("-") && !line.startsWith("---")).length;
           return (
             <div key={artifact.id} className="border-b border-line-soft">
               <button

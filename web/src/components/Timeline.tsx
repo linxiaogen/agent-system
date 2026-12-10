@@ -17,6 +17,8 @@ interface Props {
   showTools?: boolean;
   /** 有选中的 run（但可能还没收到任何事件——刚发起的那几秒） */
   hasRun?: boolean;
+  /** run 已经结束（finished / failed）：此时还没有块，说明日志里没有可渲染的事件 */
+  finished?: boolean;
   onDecide: (decision: "approve" | "deny") => void;
   onAnswer: (text: string) => void;
   /** 失败后重跑（同一个任务/模式，新开一个 run） */
@@ -55,6 +57,22 @@ function toolChips(calls: { name: string; ok: boolean | null }[]) {
   return [...map.entries()].map(([name, counts]) => ({ name, ...counts }));
 }
 
+/** 已经结束、但日志里没有可渲染内容时的解释（早期格式的 JSONL）。 */
+function EmptyLogHint() {
+  return (
+    <div className="flex flex-col items-center justify-center gap-3 py-16">
+      <div className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-panel2 text-[16px] text-dim">
+        ∅
+      </div>
+      <div className="text-[13px] text-text/70">这个 run 没有可回放的事件</div>
+      <div className="max-w-[420px] text-center text-[11.5px] leading-relaxed text-dim/70">
+        它可能是早期版本写下的日志（只有完整的 prompt / 响应，没有拆成工具调用等事件）。
+        任务和最终状态仍然有效；重新跑一次就能看到完整时间线。
+      </div>
+    </div>
+  );
+}
+
 /** 刚发起、还没有事件时的等待提示：带秒数，让"在动"这件事看得见 */
 function WaitingHint() {
   const [seconds, setSeconds] = useState(0);
@@ -85,6 +103,7 @@ export function Timeline({
   waiting = false,
   showTools = true,
   hasRun = false,
+  finished = false,
   onDecide,
   onAnswer,
   onRetry,
@@ -93,6 +112,12 @@ export function Timeline({
     // 选了 run 但还没有事件：刚发起的那几秒（模型首字要等），
     // 不能显示"左边选一个 run"——那会让人以为没生效
     if (hasRun) {
+      // 已经结束了却还没有任何块：这不是"在等"，是这条日志里没有可渲染的事件
+      // （早期版本的 JSONL 只把整段 prompt/响应写进 llm.*，没有拆成领域事件）。
+      // 不给解释的话，用户只会看到一片空白 + 一直转的"已发起 Ns"。
+      if (finished) {
+        return <EmptyLogHint />;
+      }
       return <WaitingHint />;
     }
 
@@ -110,9 +135,12 @@ export function Timeline({
   }
 
   const visible = showTools ? blocks : blocks.filter((block) => block.kind !== "tool");
+  // "run 结束"这类状态块不算内容：只剩它们时，页面看起来是一片空白
+  const hasContent = visible.some((block) => block.kind !== "status");
 
   return (
     <div className="mx-auto w-full max-w-[1120px] px-5 py-4">
+      {finished && !hasContent && <EmptyLogHint />}
       <div className="space-y-2.5">
         {visible.map((block) => (
           <div key={block.id} className="block-enter">

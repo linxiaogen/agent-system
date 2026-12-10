@@ -44,6 +44,19 @@ _EXTRA_IGNORED = {
 _IGNORED_DIRS |= _EXTRA_IGNORED
 
 
+def _empty_dir_message(path: str) -> str:
+    """空目录的措辞：单独一个 ``.`` 读起来像标点（"· 是空目录"），换成人话。"""
+    if path.strip() in {"", ".", "./"}:
+        return "工作区根目录是空的"
+    return f"{path} 是空目录"
+
+
+def _empty_tree_message(path: str) -> str:
+    if path.strip() in {"", ".", "./"}:
+        return "工作区根目录下没有文件"
+    return f"{path} 下没有文件"
+
+
 def build_fs_tools(workspace: str, *, readonly: bool = False) -> list[BaseTool]:
     """为一棵工作目录构建文件工具。
 
@@ -82,7 +95,7 @@ def build_fs_tools(workspace: str, *, readonly: bool = False) -> list[BaseTool]:
                     lines.append("...[超过 400 个文件，已截断]")
                     break
             if not lines:
-                return ok(f"{path} 下没有文件", start, path=path, count=0)
+                return ok(_empty_tree_message(path), start, path=path, count=0)
             return ok("\n".join(lines), start, path=path, count=len(lines))
 
         entries = sorted(target.iterdir(), key=lambda p: (p.is_file(), p.name))
@@ -92,7 +105,7 @@ def build_fs_tools(workspace: str, *, readonly: bool = False) -> list[BaseTool]:
             suffix = "/" if entry.is_dir() else f"\t{entry.stat().st_size}B"
             lines.append(f"{entry.name}{suffix}")
         if not lines:
-            return ok(f"{path} 是空目录", start, path=path, count=0)
+            return ok(_empty_dir_message(path), start, path=path, count=0)
         return ok("\n".join(lines), start, path=path, count=len(lines))
 
     @tool(response_format="content_and_artifact")

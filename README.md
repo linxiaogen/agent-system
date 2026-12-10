@@ -232,6 +232,17 @@ npm run shot -- --theme light --out ../.tmp/shots/light.png
 npm run shot -- --click "接着聊" --out ../.tmp/shots/chatin.png
 ```
 
+如果环境禁止 Node spawn 子进程（受限沙箱、某些容器），`shot` 会报 `spawn EPERM`——
+puppeteer 启动浏览器靠的就是 spawn。这时用 CDP 版：**浏览器由你自己起**，
+脚本只当客户端连它（不 spawn，只走 WebSocket）：
+
+```powershell
+# 终端 A：起一个带调试端口的无头 Chrome
+chrome.exe --headless=new --remote-debugging-port=9222 --user-data-dir=.tmp/chrome-cdp about:blank
+# 终端 B：参数与 shot 完全一致
+npm run shot:cdp -- --login agent-demo --out ../.tmp/shots/app.png
+```
+
 `npm run shot` 会把页面的 `console.error` / `pageerror` / 失败请求一起打出来，
 改完样式直接看图，不用靠肉眼猜——之前「表格被压扁成竖排」「右列被裁掉」都是这么发现的。
 
@@ -329,7 +340,7 @@ Caddy 自动申请证书；反代里显式关了 SSE 缓冲（`flush_interval -1
 ## 测试（不需要 API key）
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q     # 当前 102 条，4~5 秒
+.\.venv\Scripts\python.exe -m pytest -q     # 当前 125 条，约 10 秒
 ```
 
 `tests/test_graph.py` 用一个脚本化的假模型驱动整张图，验证工具真的被执行、预算真的会停。
