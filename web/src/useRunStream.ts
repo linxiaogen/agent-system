@@ -3,14 +3,35 @@ import { useEffect, useRef, useState } from "react";
 import { isTerminal } from "./types";
 import type { RunEvent } from "./types";
 
+export type RunPhase = "running" | "waiting" | "finished" | "failed";
+
+/**
+ * 事件 → run 的实时状态。
+ *
+ * 为什么不直接用列表接口里的 status：那是**刷新那一刻**的快照。run 刚暂停时，
+ * 列表里还是 running，审批按钮就不见了（真踩过：已登录却显示"登录后可以批准"）。
+ * 事件流是最快、也是唯一准确的来源。
+ */
+const PHASE_BY_EVENT: Record<string, RunPhase> = {
+  "run.started": "running",
+  "run.continued": "running",
+  "run.resumed": "running",
+  "run.replayed": "running",
+  "approval.resolved": "running",
+  "ask.resolved": "running",
+  "run.paused": "waiting",
+  "run.finished": "finished",
+  "run.failed": "failed",
+};
+
 export interface StreamState {
-  /** 已收到的全部事件（按 seq 递增） */
-  events: RunEvent[];
   connected: boolean;
   /** 收到终态事件后为 true */
   ended: boolean;
   /** 第几次重连（0 = 没断过） */
   retries: number;
+  /** 从事件流推出来的进度状态；还没收到相关事件时为 null */
+  phase: RunPhase | null;
 }
 
 interface Options {
@@ -27,6 +48,11 @@ const MAX_DELAY_MS = 10_000;
 /** 合批刷新间隔，约 30fps。delta 一秒能来几十条，逐条 setState 会按住主线程 */
 const FLUSH_MS = 33;
 
+export interface StreamResult extends StreamState {
+  /** 已收到的全部事件（按 seq 递增） */
+  events: RunEvent[];
+}
+
 /**
  * 订阅一个 run 的事件流。
  *
@@ -35,9 +61,14 @@ const FLUSH_MS = 33;
  * 2. **30fps 合批**——事件先进缓冲，每 33ms 才 setState 一次
  * 3. **重放去重**——服务端重连时会从头重放，靠单调递增的 ``seq`` 过滤掉重复
  */
-export function useRunStream(runId: string | null, options: Options): StreamState {
+export function useRunStream(runId: string | null, options: Options): StreamResult {
   const [events, setEvents] = useState<RunEvent[]>([]);
-  const [state, setState] = useState({ connected: false, ended: false, retries: 0 });
+  const [state, setState] = useState<StreamState>({
+    connected: false,
+    ended: false,
+    retries: 0,
+    phase: null,
+  });
 
   // 用 ref 拿最新的回调，避免它变化时重建连接
   const onTerminalRef = useRef(options.onTerminal);
@@ -48,7 +79,7 @@ export function useRunStream(runId: string | null, options: Options): StreamStat
 
   useEffect(() => {
     setEvents([]);
-    setState({ connected: false, ended: false, retries: 0 });
+    setState({ connected: false, ended: false, retries: 0, phase: null });
     if (!runId) return;
 
     let disposed = false;
@@ -103,14 +134,25 @@ export function useRunStream(runId: string | null, options: Options): StreamStat
         pending.push(event);
         schedule();
 
+        // 实时状态以事件为准（列表里的 status 只是刷新那一刻的快照）
+        const nextPhase = PHASE_BY_EVENT[event.type];
+        if (nextPhase) {
+          setState((prev) => (prev.phase === nextPhase ? prev : { ...prev, phase: nextPhase }));
+        }
+
         if (isTerminal(event.type)) {
-          // 注意：**不能立刻关流**。一个 run 接着聊之后，日志里会有多个终态事件
-          // （每轮一个 run.finished）；收到第一个就关，后面几轮就永远渲染不出来。
-          // 这里只标记"这一轮结束了"，稍后再关；期间若又来了事件（下一轮），取消关闭。
           ended = true;
           flush();
           setState((prev) => ({ ...prev, ended: true }));
           onTerminalRef.current?.(event);
+
+          // run.paused 不是"结束"：用户还要点批准 / 回答，之后子进程会继续往
+          // 同一个日志里写。这时关流，批准完界面就不动了（真踩过）。
+          // 所以暂停时保持连接——follow=1 的服务端会继续推新事件。
+          if (event.type === "run.paused") return;
+
+          // 真终态：一个 run 接着聊之后会有多个 run.finished，收到第一个就关
+          // 会把后面几轮丢掉，所以延后 600ms 关；期间来新事件就取消。
           cancelClose();
           closeTimer = window.setTimeout(() => {
             closeTimer = null;
@@ -151,5 +193,5 @@ export function useRunStream(runId: string | null, options: Options): StreamStat
     };
   }, [runId, follow, nonce]);
 
-  return { events, ...state };
+  return { ...state, events };
 }

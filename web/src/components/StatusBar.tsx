@@ -4,6 +4,8 @@ import type { RunSummaryRow } from "../types";
 
 interface Props {
   run: RunSummaryRow | null;
+  /** 实时状态（来自事件流）；为空时退回 run.status */
+  status?: string | null;
   budget: Budget | null;
   connected: boolean;
   retries: number;
@@ -23,6 +25,7 @@ const buttonClass =
 
 export function StatusBar({
   run,
+  status,
   budget,
   connected,
   retries,
@@ -35,8 +38,10 @@ export function StatusBar({
   onToggleTools,
   onToggleArtifacts,
 }: Props) {
-  const live = run?.status === "running";
-  const paused = run?.status === "waiting";
+  // 状态优先用事件流推出来的那个（列表里的快照可能已经过期）
+  const shown = status ?? run?.status ?? null;
+  const live = shown === "running";
+  const paused = shown === "waiting";
 
   // 没选 run 时别显示"连接中…"和"— | ·"，那是在描述一个不存在的东西
   if (!run) {
@@ -62,7 +67,7 @@ export function StatusBar({
       <span className={`tnum ${paused ? "text-warn" : ""}`}>
         {run.mode}
         <span className="text-dim/50"> · </span>
-        {run.status}
+        {shown}
       </span>
 
       {paused && (

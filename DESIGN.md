@@ -380,6 +380,12 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 `ArtifactsPane`、`PlanCard`（拆任务/派活，可折叠）、`ContinueBox`（接着聊）
 ——都在 `web/src/components/`，一件一个文件。
 
+**状态以事件流为准，不看列表接口。** `GET /api/runs` 的 `status` 是刷新那一刻的快照，
+run 刚暂停时它还是 `running`；如果审批按钮的可用性跟着它走，就会出现"已登录却显示
+登录后可以批准"。所以 `useRunStream` 从事件里推出 `phase`（running / waiting /
+finished / failed），UI 一律用它（`liveStatus`）。同理，收到 `run.paused` **不能关流**，
+否则用户点完批准，后续事件没人接，界面就停在"等你审批"。
+
 底部只有**一个输入框**：没选中 run 时是新建任务，选中一条已结束的 `run` 时变成
 "接着聊"（复用同一个 thread）。历史快照面板暂时下线——`GET /api/runs/{id}/history`
 和 `agent history` 都还在，需要时再挂回界面。

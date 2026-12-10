@@ -271,6 +271,50 @@ describe("每轮耗时与 token", () => {
   });
 });
 
+describe("审批配对", () => {
+  const requested = (requestId: string, callId: string) =>
+    event("approval.requested", {
+      request_id: requestId,
+      reason: "删除文件或目录：rm -f x",
+      calls: [{ call_id: callId, name: "run_command", args: { command: "rm -f x" } }],
+    });
+
+  it("resolved 没有 request_id 时，用 call_ids 配回原来那张卡", () => {
+    const { blocks } = buildTimeline([
+      requested("req-1", "call-1"),
+      event("run.paused", { usage: null }),
+      event("approval.resolved", {
+        decision: { type: "approve" },
+        status: "approved",
+        call_ids: ["call-1"],
+      }),
+    ]);
+
+    const approval = blocks.find((block) => block.kind === "approval");
+    expect(approval?.kind === "approval" ? approval.resolved : null).toEqual({
+      decision: "approved",
+      status: "approved",
+    });
+    // 配上了就不该再额外插一条"审批已批准"（注意 run.paused 那行里也有"审批"二字）
+    expect(
+      blocks.some((block) => block.kind === "status" && block.text.startsWith("审批")),
+    ).toBe(false);
+  });
+
+  it("完全配不上时也不把对象渲染成 [object Object]", () => {
+    const { blocks } = buildTimeline([
+      event("approval.resolved", {
+        decision: { type: "deny" },
+        status: "denied",
+        call_ids: ["ghost"],
+      }),
+    ]);
+
+    const status = blocks.find((block) => block.kind === "status");
+    expect(status?.kind === "status" ? status.text : "").toBe("审批已拒绝");
+  });
+});
+
 describe("终态与未知事件", () => {
   it("run.failed 生成失败块", () => {
     const { blocks } = buildTimeline([event("run.failed", { error: "PermissionError: data" })]);

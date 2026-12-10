@@ -11,7 +11,8 @@ interface Props {
 
 export function ApprovalCard({ reason, calls, resolved, onDecide, canAct }: Props) {
   const decided = resolved != null;
-  const approved = resolved?.decision === "approve";
+  // 服务端的 decision 是对象（{type:"approve"}），看 status 更靠谱
+  const approved = resolved?.status === "approved" || resolved?.decision === "approve";
 
   const frame = decided
     ? approved

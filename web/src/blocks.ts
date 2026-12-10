@@ -82,6 +82,10 @@ export function buildTimeline(events: RunEvent[]): Timeline {
   const blocks: Block[] = [];
   const byCallId = new Map<string, Block>();
   const byRequestId = new Map<string, Block>();
+  // approval.resolved 不带 request_id，靠 call_id 或"最后一个没处理的审批"配对
+  type ApprovalBlock = Extract<Block, { kind: "approval" }>;
+  const approvalByCallId = new Map<string, ApprovalBlock>();
+  const pendingApprovals: ApprovalBlock[] = [];
   let budget: Budget | null = null;
   let streaming: Block | null = null;
 
@@ -209,7 +213,7 @@ export function buildTimeline(events: RunEvent[]): Timeline {
 
       case "approval.requested": {
         closeStream();
-        const block: Block = {
+        const block: ApprovalBlock = {
           kind: "approval",
           id,
           requestId: event.data.request_id,
@@ -218,21 +222,36 @@ export function buildTimeline(events: RunEvent[]): Timeline {
         };
         blocks.push(block);
         byRequestId.set(block.requestId, block);
+        pendingApprovals.push(block);
+        for (const call of event.data.calls) {
+          if (call.call_id) approvalByCallId.set(call.call_id, block);
+        }
         break;
       }
 
       case "approval.resolved": {
+        // 服务端的 resolved 事件里**没有** request_id（那是 LangGraph 的 Interrupt.id，
+        // 恢复时拿不到），但带着 call_ids —— 用它配对；再退一步用"最后一个还没处理的"。
         const requestId = event.data.request_id;
-        const target = requestId ? byRequestId.get(requestId) : undefined;
-        if (target && target.kind === "approval") {
-          target.resolved = { decision: event.data.decision, status: event.data.status };
+        const byRequest = requestId ? byRequestId.get(requestId) : undefined;
+        const callIds = event.data.call_ids ?? [];
+        const byCall = callIds.map((callId) => approvalByCallId.get(callId)).find(Boolean);
+        const fallback = [...pendingApprovals].reverse().find((item) => !item.resolved);
+
+        const fromRequest = byRequest?.kind === "approval" ? byRequest : undefined;
+        const target: ApprovalBlock | undefined = fromRequest ?? byCall ?? fallback;
+        const status = event.data.status ?? "";
+        if (target) {
+          target.resolved = {
+            decision: typeof event.data.decision === "string" ? event.data.decision : status,
+            status,
+          };
+          const index = pendingApprovals.indexOf(target);
+          if (index >= 0) pendingApprovals.splice(index, 1);
         } else {
-          blocks.push({
-            kind: "status",
-            id,
-            text: `审批已处理：${event.data.decision}`,
-            tone: event.data.decision === "approve" ? "ok" : "warn",
-          });
+          // 找不到对应的请求（比如日志从中间回放）：至少别把对象渲染成 [object Object]
+          const label = status === "approved" ? "已批准" : status === "denied" ? "已拒绝" : "已处理";
+          blocks.push({ kind: "status", id, text: `审批${label}`, tone: status === "approved" ? "ok" : "warn" });
         }
         break;
       }

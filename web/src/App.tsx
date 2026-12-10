@@ -93,8 +93,18 @@ export default function App() {
       const firstVisible = payload.runs.find((row) => !archivedRef.current.includes(row.run_id));
       if (!selected && firstVisible) {
         setCurrent(firstVisible);
-      } else if (selected && !payload.runs.some((row) => row.run_id === selected.run_id)) {
-        setCurrent(null);
+      } else if (selected) {
+        const row = payload.runs.find((item) => item.run_id === selected.run_id);
+        if (!row) {
+          setCurrent(null);
+        } else if (
+          row.status !== selected.status ||
+          row.events !== selected.events ||
+          row.updated_at !== selected.updated_at
+        ) {
+          // 把选中项的 status/事件数同步过来，否则它会一直停在选中那一刻的快照上
+          setCurrent({ ...selected, ...row });
+        }
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -122,7 +132,11 @@ export default function App() {
 
   const timeline = useMemo(() => buildTimeline(stream.events), [stream.events]);
 
-  const canAct = Boolean(session?.authenticated) && current?.status === "waiting";
+  // 状态以**事件流**为准：列表里的 status 是刷新那一刻的快照，
+  // run 刚暂停时它还是 running，审批按钮就会不出现（真踩过）
+  const liveStatus = stream.phase ?? current?.status ?? null;
+
+  const canAct = Boolean(session?.authenticated) && liveStatus === "waiting";
 
   // j/k 用它决定顺序：跟左栏显示的完全一致（已归档 + 搜索过滤后）
   const visibleRuns = useMemo(() => filterRuns(runs, archived, query), [runs, archived, query]);
@@ -181,7 +195,7 @@ export default function App() {
   const canContinue =
     Boolean(session?.authenticated) &&
     current?.mode === "run" &&
-    (current?.status === "finished" || current?.status === "failed");
+    (liveStatus === "finished" || liveStatus === "failed");
 
   const sendMessage = useCallback(async (text: string) => {
     const runId = currentRef.current?.run_id;
@@ -270,10 +284,9 @@ export default function App() {
 
   // 切 run 时：正在跑或等你审批的跟到底部（要操作的东西在最后），已结束的从头读
   useEffect(() => {
-    stickToBottom.current =
-      current?.status === "running" || current?.status === "waiting";
+    stickToBottom.current = liveStatus === "running" || liveStatus === "waiting";
     setArtifactsOverride(null);
-  }, [current?.run_id, current?.status]);
+  }, [current?.run_id, liveStatus]);
 
   // 用户在底部附近时才自动滚动；他自己往上翻了就别抢
   useEffect(() => {
@@ -395,13 +408,14 @@ export default function App() {
 
         <main className="relative flex min-w-0 flex-1 flex-col">
           {/* 运行中的不确定进度条：给人的信号是"它还在动" */}
-          {current?.status === "running" && (
+          {liveStatus === "running" && (
             <div className="h-[3px] shrink-0 overflow-hidden bg-line/20">
               <div className="sweeper h-full w-1/3 bg-gradient-to-r from-transparent via-accent to-transparent" />
             </div>
           )}
           <StatusBar
             run={current}
+            status={liveStatus}
             budget={timeline.budget}
             connected={stream.connected}
             retries={stream.retries}
@@ -430,7 +444,7 @@ export default function App() {
               <Timeline
                 blocks={timeline.blocks}
                 canAct={canAct}
-                waiting={current?.status === "waiting"}
+                waiting={liveStatus === "waiting"}
                 showTools={showTools}
                 onRetry={retry}
                 onDecide={(decision) => {
