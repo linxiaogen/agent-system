@@ -69,6 +69,16 @@
   .card.summary { border-left: 3px solid var(--green); background: #14201a; }
   .card.summary pre.out { max-height: 620px; }
   .card.tool pre.out { max-height: 420px; }
+  /* 极简 Markdown：只给模型写的散文用（结论 / worker 结论），工具输出保持原样 */
+  .md { font-family: inherit; white-space: normal; line-height: 1.6; }
+  .md div { margin: 2px 0; }
+  .md-h { font-weight: 600; color: #e8eef7; margin-top: 10px; }
+  .md-li { padding-left: 16px; text-indent: -16px; }
+  .md-gap { height: 6px; }
+  .md code { background: #0b0e12; padding: 1px 4px; border-radius: 4px;
+             font: 12px ui-monospace, Consolas, monospace; }
+  .md pre.code { background: #0b0e12; padding: 8px; border-radius: 6px; overflow: auto;
+                 font: 12px ui-monospace, Consolas, monospace; }
   .card.tool .out, .card.summary .out { font-family: ui-monospace, Consolas, monospace; }
   .card .name { color: var(--cyan); font-weight: 600; }
   .card .dur { color: var(--dim); font-size: 11px; float: right; }
@@ -141,6 +151,54 @@ const preview = (value, limit) => {
   const flat = String(value == null ? "" : value).replace(/\n/g, " ⏎ ");
   return flat.length > limit ? flat.slice(0, limit) + "…" : flat;
 };
+
+// 极简 Markdown：先转义，再只插入自己的标签，所以不会有 XSS。
+// 只处理标题 / 粗体 / 行内代码 / 列表 / 代码块五种——够读懂结论就行。
+function mdToHtml(text) {
+  const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const inline = (s) =>
+    s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
+
+  const out = [];
+  const code = [];
+  let inCode = false;
+
+  for (const raw of String(text || "").split("\n")) {
+    if (raw.trim().startsWith("```")) {
+      if (inCode) {
+        out.push('<pre class="code">' + escape(code.join("\n")) + "</pre>");
+        code.length = 0;
+        inCode = false;
+      } else {
+        inCode = true;
+      }
+      continue;
+    }
+    if (inCode) { code.push(raw); continue; }
+
+    const line = escape(raw);
+    if (!line.trim()) { out.push('<div class="md-gap"></div>'); continue; }
+
+    const heading = line.match(/^\s*#{1,6}\s+(.*)$/);
+    if (heading) { out.push('<div class="md-h">' + inline(heading[1]) + "</div>"); continue; }
+
+    const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
+    if (bullet) { out.push('<div class="md-li">• ' + inline(bullet[1]) + "</div>"); continue; }
+
+    const numbered = line.match(/^\s*(\d+)[.)]\s+(.*)$/);
+    if (numbered) { out.push('<div class="md-li">' + numbered[1] + ". " + inline(numbered[2]) + "</div>"); continue; }
+
+    out.push("<div>" + inline(line) + "</div>");
+  }
+  if (inCode && code.length) out.push('<pre class="code">' + escape(code.join("\n")) + "</pre>");
+  return out.join("");
+}
+
+function markdownBox(text) {
+  const box = el("div", "md");
+  box.innerHTML = mdToHtml(text);
+  return box;
+}
 
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -336,7 +394,7 @@ function render(event) {
       : "├ [" + data.index + "] " + preview(data.subtask, 40);
     const {node, box} = card(data.stopped ? "fail" : "tool", el("span", "name", head));
     if (data.stopped) box.appendChild(el("div", "meta", "⚠ 预算耗尽，这份调研不算数"));
-    box.appendChild(el("pre", "out", data.text || ""));
+    box.appendChild(markdownBox(data.text));
     if (data.duration_ms != null) {
       box.appendChild(el("div", "meta", data.duration_ms + "ms"));
     }
@@ -371,7 +429,7 @@ function render(event) {
 
   if (type === "run.summary") {
     const {node, box} = card("summary", el("span", "name", "结论"));
-    box.appendChild(el("pre", "out", data.text || ""));
+    box.appendChild(markdownBox(data.text));
     push(timeline, node);
     return;
   }
@@ -387,6 +445,7 @@ function render(event) {
     ended = true;
     const line = el("div", "status ok", "— run 结束 —");
     push(timeline, line);
+    refreshRuns();   // 列表里的状态灯/事件数跟着更新（不会重置当前时间线）
     return;
   }
 
@@ -419,7 +478,11 @@ function openRun(run) {
   ended = false;
   toolCards.clear();
 
-  source = new EventSource("/api/runs/" + encodeURIComponent(run.run_id) + "/events");
+  // 正在跑 / 停在审批上的 run 要 follow：否则只回放"此刻已有"的事件就断流了，
+  // 从输入框发起的 run 更是刚创建、一行日志都还没有。
+  const live = run.status === "running" || run.status === "waiting";
+  const url = "/api/runs/" + encodeURIComponent(run.run_id) + "/events" + (live ? "?follow=1" : "");
+  source = new EventSource(url);
   source.onmessage = (message) => render(JSON.parse(message.data));
   source.onerror = () => {
     // 回放到终点时服务端会正常关流，浏览器同样会触发 onerror——
@@ -454,7 +517,14 @@ function renderRuns(runs) {
     item.onclick = () => openRun(run);
     list.appendChild(item);
   });
-  openRun(runs[0]);
+  // 别无条件跳到最新的那个：否则后台刷新列表会把用户正在看的时间线重置掉
+  if (!currentRun) {
+    openRun(runs[0]);
+  } else {
+    document.querySelectorAll("#runs .item").forEach((node) => {
+      node.classList.toggle("active", node.dataset.run === currentRun);
+    });
+  }
 }
 
 async function showHistory() {
@@ -552,7 +622,12 @@ async function resume(runId, body) {
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     window.alert("操作失败：" + (payload.detail || response.status));
+    return;
   }
+  // 批准/拒绝会起一个新的子进程，事件追加到同一个日志——重挂 follow 才能看到后续
+  setTimeout(() => {
+    openRun({run_id: runId, mode: currentMode, status: "running", events: 0, task: ""});
+  }, 700);
 }
 
 document.getElementById("composer").onsubmit = async (event) => {
