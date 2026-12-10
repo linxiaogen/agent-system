@@ -1,0 +1,17 @@
+# 不该进镜像的东西：本地环境、运行产物、测试与文档
+.git
+.gitignore
+.venv
+.tmp
+data
+__pycache__
+*.pyc
+.pytest_cache
+*.egg-info
+build
+dist
+tests
+examples
+scripts
+*.md
+!README.md

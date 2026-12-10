@@ -23,7 +23,16 @@ from pathlib import Path
 from server.obs import is_valid_run_id
 
 #: 仓库根：CLI 用 ``python -m cli.main`` 起，cwd 必须是这里（data/ 是相对路径）
-ROOT = Path(__file__).resolve().parents[2]
+#:
+#: 注意**不能**用 ``Path(__file__).parents[2]`` 推：本地 ``-e`` 装时文件就在仓库里，
+#: 推出来是对的；但容器里正常 ``pip install .`` 后文件在 site-packages，会推到
+#: site-packages 去，子进程于是往那儿 ``mkdir data`` —— 直接 PermissionError（真机踩过）。
+def _workdir() -> Path:
+    """子进程的工作目录：跟 Web 进程同一个 cwd，可用 AGENT_HOME 覆盖。"""
+    override = os.getenv("AGENT_HOME")
+    return Path(override).resolve() if override else Path.cwd()
+
+
 OUT_DIR = Path("data/weblogs")
 
 
@@ -69,7 +78,7 @@ def _spawn(run_id: str, argv: list[str], kind: str) -> Handle:
     out = log_path.open("ab")
     proc = subprocess.Popen(
         argv,
-        cwd=str(ROOT),
+        cwd=str(_workdir()),
         stdout=out,
         stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL,

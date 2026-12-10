@@ -159,6 +159,20 @@ def test_run_id_traversal_is_blocked(
     assert not (tmp_path / "pwned.resume.out").exists()
 
 
+def test_runner_workdir_is_cwd_not_module_path(tmp_path: Path, monkeypatch) -> None:
+    """子进程的 cwd 必须跟着进程 cwd，不能从 __file__ 推。
+
+    容器里正常 pip install 后模块在 site-packages，从 __file__ 推会让子进程
+    往 site-packages 里 mkdir data/ → PermissionError（真机踩过）。
+    """
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AGENT_HOME", raising=False)
+    assert runner._workdir() == tmp_path.resolve()
+
+    monkeypatch.setenv("AGENT_HOME", str(tmp_path / "home"))
+    assert runner._workdir() == (tmp_path / "home").resolve()
+
+
 def test_valid_run_id_rules() -> None:
     from server.obs import is_valid_run_id
 

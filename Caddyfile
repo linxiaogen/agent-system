@@ -1,0 +1,15 @@
+# 反代配置。域名走环境变量 SITE_ADDRESS；给真实域名时 Caddy 会自动申请证书，
+# 本地调试写成 localhost 会用内部证书（浏览器会警告，属正常）。
+{$SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	reverse_proxy app:8000 {
+		# SSE 必须关缓冲，否则事件会被攒成一批才下发（DESIGN.md §10）
+		flush_interval -1
+	}
+
+	# 静态资源可以长缓存，接口不行
+	@static path /static/*
+	header @static Cache-Control "public, max-age=3600"
+	header /api/* Cache-Control "no-store"
+}

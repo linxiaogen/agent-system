@@ -27,8 +27,14 @@ agent = "cli.main:app"
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["cli", "server", "server.graph", "server.tools"]
+[tool.setuptools.packages.find]
+# 用 find 而不是手写列表：手写时漏了 server.web / server.store / server.stream，
+# 本地 -e 装看不出来（仓库根在 sys.path 上），Docker 里 pip install . 才发现跑不起来。
+include = ["cli*", "server*"]
+
+[tool.setuptools.package-data]
+# 前端是静态文件，必须随包一起进 wheel/镜像
+"server.web" = ["static/*"]
 
 [tool.pytest.ini_options]
 # 临时目录固定在仓库内（.tmp/ 已 ignore）：Windows 上 Python 进程可能写不了

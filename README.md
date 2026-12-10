@@ -199,6 +199,33 @@ $env:AGENT_WEB_PASSWORD='自己定一个'
 **默认过滤 `llm.request` / `llm.response`**：这两个事件里是完整 prompt，可能包含
 `.env` 里的密钥，不该直接推到浏览器。排查时加 `?debug=1` 才放行。
 
+## 容器里跑（M6）
+
+```powershell
+.\scripts\docker.ps1 build      # 构建（第一次要拉 python:3.13-slim + 装依赖，约 1 分钟）
+.\scripts\docker.ps1 up         # 起服务 → http://127.0.0.1:8000
+.\scripts\docker.ps1 logs       # 跟日志
+.\scripts\docker.ps1 down       # 停掉
+```
+
+镜像里三件事值得知道：
+
+- **非 root**（uid 10001）。容器里的 agent 仍能执行任意命令，所以这一层就是最后的安全边界。
+- **单 worker**，写死的。run 的子进程注册表在内存里，多 worker 会各管一半，取消和审批会打到错的进程上。
+- **口令必填**。`AGENT_WEB_PASSWORD` 是 compose 的必填变量，没设直接拒绝启动——没有默认口令的写入口等于把 RCE 挂在网上。口令放在 `.env` 里（compose 也从那里读变量）。
+
+要域名和 HTTPS，带上 Caddy：
+
+```powershell
+$env:SITE_ADDRESS='agent.example.com'
+.\scripts\docker.ps1 up -Proxy
+```
+
+Caddy 自动申请证书；反代里显式关了 SSE 缓冲（`flush_interval -1`），否则事件会攒成一批才发。
+
+数据落在命名卷 `agent-data`（checkpoint 库 + 事件日志 + 子进程输出），容器重建不丢。
+工作区默认挂 `./.tmp/docker-work`，想让它改宿主机上的代码，把 compose 里那行换成 `./:/app/work`。
+
 ## 测试（不需要 API key）
 
 ```powershell
@@ -229,8 +256,14 @@ server/stream/translate.py  LangGraph 流 → 领域事件（唯一 import 框�
 server/obs.py            消息序列化 + NullLogger
 server/store/checkpoints.py  AsyncSqliteSaver 开关 + 从快照读 workspace + 列历史
 server/web/runs.py       扫 data/logs 的读取层（不 import FastAPI，可直接单测）
-server/web/app.py        FastAPI 只读回放：/api/runs、SSE、/history
+server/web/app.py        FastAPI：只读回放 + 登录 + 写接口（起/续/取消）
+server/web/runner.py     把 run 变成子进程（进程隔离，崩了不带走 Web）
+server/web/auth.py       单口令 + HMAC 签名 cookie + 登录限流
 server/web/static/index.html  单页前端：EventSource + 三栏
+Dockerfile               单镜像（Python 3.13，非 root，单 worker）
+docker-compose.yml       app + 可选 Caddy
+Caddyfile                反代，SSE 关缓冲
+scripts/docker.ps1       构建/启动/日志的快捷入口
 cli/render.py            事件 → 终端渲染（不认识 LangGraph）
 cli/main.py              M0-M5 交互面（run / fanout / team / resume / history / replay）
 ```

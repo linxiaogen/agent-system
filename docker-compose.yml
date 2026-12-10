@@ -1,0 +1,50 @@
+# 两个服务：应用 + 可选的反代。
+#
+#   docker compose up -d --build                  # 只起应用（127.0.0.1:8000）
+#   docker compose --profile proxy up -d --build  # 连 Caddy 一起（80/443，自动 HTTPS）
+#
+# AGENT_WEB_PASSWORD 必须自己给，没给就起不来——这是刻意的，
+# 没有默认口令的写入口等于把 RCE 挂在网上。
+
+services:
+  app:
+    build: .
+    image: agent-system:dev
+    env_file:
+      - .env                      # LLM_API_KEY / LLM_BASE_URL / LLM_MODEL
+    environment:
+      AGENT_WEB_PASSWORD: ${AGENT_WEB_PASSWORD:?请先在环境变量或 .env 里设置 AGENT_WEB_PASSWORD}
+      AGENT_WORKSPACE_ROOT: /app/work
+    volumes:
+      # 持久化：checkpoint 库、事件日志、子进程输出
+      - agent-data:/app/data
+      # agent 的工作区。想让它改宿主上的代码，把下面换成 ./:/app/work
+      - ./.tmp/docker-work:/app/work
+    ports:
+      # 默认只绑本机；要在内网访问改成 "8000:8000"
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+    # 单 worker 是硬要求：run 进程注册表在内存里，多 worker 会分裂
+    deploy:
+      replicas: 1
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["proxy"]
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    restart: unless-stopped
+
+volumes:
+  agent-data:
+  caddy-data:
+  caddy-config:

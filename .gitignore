@@ -8,3 +8,5 @@ key.txt
 *.key
 .pytest_cache/
 *.egg-info/
+build/
+dist/

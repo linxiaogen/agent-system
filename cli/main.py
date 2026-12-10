@@ -788,14 +788,16 @@ def web(
         Panel(
             f"http://{host}:{port}\n\n"
             "只读：run 列表、事件回放（SSE）、快照历史。\n"
-            f"数据来源：data/logs/*.jsonl 与 {DEFAULT_DB}\n"
-            "要发起 run 请用 agent run / fanout / team。",
+            f"配了 AGENT_WEB_PASSWORD 才能登录发起 run / 审批（当前："
+            f"{'已配' if os.getenv('AGENT_WEB_PASSWORD') else '未配，写接口关闭'}）。\n"
+            f"数据来源：data/logs/*.jsonl 与 {DEFAULT_DB}",
             title="[green]回放界面",
             border_style="green",
         )
     )
     # 注意：数据路径是相对 cwd 的，所以在仓库根目录启动
-    uvicorn.run("server.web.app:app", host=host, port=port, log_level="warning")
+    # workers=1 是硬要求：run 的子进程注册表在内存里，多 worker 会各管一半
+    uvicorn.run("server.web.app:app", host=host, port=port, workers=1, log_level="warning")
 
 
 @app.command()

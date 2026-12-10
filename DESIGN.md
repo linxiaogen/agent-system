@@ -238,14 +238,23 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 
 ## 10. 部署
 
-多阶段构建（Node 构建前端 → Python 运行时），FastAPI 托管静态文件；`docker compose up` 起 app + Caddy（自动 HTTPS）。
+**已落地**：单镜像（不需要 Node 阶段——前端是纯静态单页，原设计的多阶段构建用不上）、
+`docker compose` 起 app + 可选 Caddy（自动 HTTPS），都在仓库根。
 
-必须注意：
-- **`uvicorn --workers 1`**：run 的图执行在进程内，多 worker 会分裂状态。要扩先抽队列。
-- SSE 必须关代理缓冲（nginx：`proxy_buffering off` + `X-Accel-Buffering: no`；Caddy 默认可用）。
-- 代理读超时要大于 run 最长时长。
-- EventSource 不能带自定义 Header → 用同源 cookie 鉴权。
-- SQLite 两套数据同卷持久化（`data/`）。
+必须注意（逐条对应实现）：
+
+| 要求 | 实现 | 位置 |
+|---|---|---|
+| `uvicorn --workers 1` | `uvicorn.run(..., workers=1)` 写死；compose 里 `replicas: 1` | `cli/main.py` |
+| SSE 关代理缓冲 | Caddy `reverse_proxy { flush_interval -1 }`；app 里也带 `X-Accel-Buffering: no` | `Caddyfile` / `app.py` |
+| 代理读超时 > run 时长 | Caddy 默认无响应超时；子进程本身**还没有超时**（见 §14.2） | — |
+| EventSource 不能带 Header | 同源 cookie（`agent_session`），SSE 天然可用 | `auth.py` |
+| 数据同卷持久化 | 命名卷 `agent-data` 挂 `/app/data`（checkpoint 库 + JSONL + 子进程输出） | `docker-compose.yml` |
+| 非 root | `USER agent`（uid 10001），因为容器里 agent 能执行任意命令 | `Dockerfile` |
+| 口令不走默认值 | `AGENT_WEB_PASSWORD` 是 compose 的必填变量，没设直接拒绝启动 | `docker-compose.yml` |
+
+**上线还剩什么**：域名 + 服务器（`SITE_ADDRESS=你的域名` 后 `--profile proxy` 起 Caddy），
+以及把 workspace 挂载从 `./.tmp/docker-work` 换成真实仓库目录。
 
 ---
 
@@ -261,7 +270,7 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 | **M3** | `ToolNode` / 并行 tool calls / **`Send`（map-reduce fan-out）** / `Command(goto)` | 并行子任务 + 合并 | 一个任务拆 3 路并发 | ✅ |
 | **M4** | **子图 subgraph** / supervisor 多 agent / reflection 回环 | 多 agent 演示 | 编排 agent 分派给 2 个 worker | ✅ |
 | **M5** | `stream_mode="custom"` / `get_state_history` **时间旅行** | 历史回放 UI | 回到第 N 步重跑 | ✅ |
-| **M6** | 部署 + 可观测 | 上线 | 外网域名访问 | ⚠️ 一半：Web（只读回放 + 登录后可写）已做；Docker / Caddy / TLS **未做** |
+| **M6** | 部署 + 可观测 | 上线 | 外网域名访问 | ⚠️ 应用层 + 容器化完成（Dockerfile / compose / Caddy 已构建并验证）；差真实域名与服务器 |
 
 估时：M0 1.5d / M1 1d / M2 1d / M3 1.5d / M4 2d / M5 1d / M6 1d，约 9 天。
 
@@ -310,7 +319,9 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 
 ### 14.2 明确没做的
 
-1. **部署**：没有 Dockerfile / Caddy / TLS。M6 只做了应用层。
+1. **部署只到容器层**：Dockerfile / compose / Caddyfile 都有了，镜像在本机构建并跑通
+   （非 root、healthy、容器内发起 run 成功）；**没有**真实域名和服务器，所以 TLS 证书
+   那一步没验证过。
 2. **审批不是沙箱**：`policy.py` 是正则名单。真机上已经出现过一次绕过——
    `rm -f` 被拦后，模型改用 `python -c "os.remove(...)"` 删同样的文件。已补规则，
    但这是打地鼠；真正隔离要靠容器（§9 最后一行说的就是这个）。
