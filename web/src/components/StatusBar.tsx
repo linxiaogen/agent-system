@@ -60,49 +60,62 @@ export function StatusBar({
   else if (!ended) dotClass = connected ? "bg-ok" : "bg-warn";
 
   return (
-    <div className="flex h-10 shrink-0 items-center gap-3 border-b border-line px-5 text-[11.5px] text-dim">
-      <span className="font-mono text-[12px] text-text">{run.run_id}</span>
+    <div className="flex h-10 shrink-0 items-center gap-2 overflow-hidden border-b border-line px-3 text-[11.5px] text-dim sm:gap-3 sm:px-5">
+      {/* 窄屏只留尾部：完整 run_id 会把右边的按钮挤出屏幕 */}
+      <span className="max-w-[86px] truncate font-mono text-[12px] text-text sm:max-w-none">
+        {run.run_id}
+      </span>
 
-      <span className="h-3 w-px bg-line" />
-      <span className={`tnum ${paused ? "text-warn" : ""}`}>
+      <span className="hidden h-3 w-px bg-line sm:block" />
+      <span className={`tnum shrink-0 whitespace-nowrap ${paused ? "text-warn" : ""}`}>
         {run.mode}
         <span className="text-dim/50"> · </span>
         {shown}
       </span>
 
       {paused && (
-        <span className="rounded border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[10.5px] text-warn">
+        <span className="hidden shrink-0 whitespace-nowrap rounded border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[10.5px] text-warn sm:inline-block">
           等你审批 / 回答
         </span>
       )}
 
       {budget && (
-        <>
+        <span className="hidden shrink-0 items-center gap-3 sm:flex">
           <span className="h-3 w-px bg-line" />
-          <span className="tnum font-mono">
+          <span className="tnum whitespace-nowrap font-mono">
             step {budget.step}/{budget.maxSteps}
           </span>
-          <span className="tnum font-mono text-dim/80">{budget.tokensUsed} tok</span>
-        </>
+          <span className="tnum whitespace-nowrap font-mono text-dim/80">{budget.tokensUsed} tok</span>
+        </span>
       )}
 
       {elapsedMs != null && (
         <>
-          <span className="h-3 w-px bg-line" />
-          <span className="tnum font-mono text-dim/80">{formatDuration(elapsedMs / 1000)}</span>
+          <span className="hidden h-3 w-px bg-line sm:block" />
+          <span className="tnum shrink-0 whitespace-nowrap font-mono text-dim/80">
+            {formatDuration(elapsedMs / 1000)}
+          </span>
         </>
       )}
 
-      <div className="ml-auto flex items-center gap-2">
-        {retries > 0 && !ended && <span className="text-warn">重连中 · {retries}</span>}
-        {!connected && !ended && retries === 0 && <span className="text-warn">连接中…</span>}
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        {retries > 0 && !ended && (
+          <span className="hidden whitespace-nowrap text-warn sm:inline">重连中 · {retries}</span>
+        )}
+        {!connected && !ended && retries === 0 && (
+          <span className="hidden whitespace-nowrap text-warn sm:inline">连接中…</span>
+        )}
 
         <span
-          className={`inline-block h-1.5 w-1.5 rounded-full ${dotClass}`}
+          className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
           title={ended ? "已结束" : connected ? "已连接" : "未连接"}
         />
 
-        <button type="button" onClick={onToggleTools} className={buttonClass}>
+        <button
+          type="button"
+          onClick={onToggleTools}
+          className={`${buttonClass} hidden whitespace-nowrap sm:inline`}
+        >
           {showTools ? "隐藏工具" : "显示工具"}
         </button>
 
@@ -111,8 +124,8 @@ export function StatusBar({
           onClick={onToggleArtifacts}
           className={
             artifactsOpen
-              ? "rounded-md border border-accent/40 bg-accent/10 px-2 py-0.5 text-[11.5px] text-accent transition-colors hover:bg-accent/20"
-              : buttonClass
+              ? "whitespace-nowrap rounded-md border border-accent/40 bg-accent/10 px-2 py-0.5 text-[11.5px] text-accent transition-colors hover:bg-accent/20"
+              : `${buttonClass} whitespace-nowrap`
           }
         >
           产物{artifactCount > 0 ? ` ${artifactCount}` : ""}
@@ -122,9 +135,9 @@ export function StatusBar({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-md border border-err/40 px-2 py-0.5 text-[11.5px] text-err transition-colors hover:bg-err/10"
+            className="whitespace-nowrap rounded-md border border-err/40 px-2 py-0.5 text-[11.5px] text-err transition-colors hover:bg-err/10"
           >
-            取消运行
+            取消<span className="hidden sm:inline">运行</span>
           </button>
         )}
       </div>

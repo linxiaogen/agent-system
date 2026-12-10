@@ -87,6 +87,18 @@ REDUCE_PROMPT = """你负责汇总多个并行子任务的结论。
 # --------------------------------------------------------------------------- #
 # 辅助
 # --------------------------------------------------------------------------- #
+def _clip(text: str, size: int) -> str:
+    """截断并明确标注。
+
+    不标注的代价是真实踩过的：README 的前 900 字正好切在一个代码块中间，
+    worker 于是断言「命令块未闭合，直接复制会报错」——那是它看不见后半段，
+    不是文档有问题。留个标记，模型才知道自己拿到的是节选。
+    """
+    if len(text) <= size:
+        return text
+    return f"{text[:size]}\n……（此处已截断，全文共 {len(text)} 字）"
+
+
 def workspace_context(workspace: str, limit: int = 4000) -> str:
     """给 planner 和 worker 一份工作区材料：文件树 + README + DESIGN + pyproject 节选。
 
@@ -111,7 +123,7 @@ def workspace_context(workspace: str, limit: int = 4000) -> str:
             break
 
     tree = "\n".join(paths[:60]) if paths else "（空）"
-    parts = ["《文件树》\n" + tree[:1000]]
+    parts = ["《文件树》\n" + _clip(tree, 1000)]
     for name, title, size in (
         ("README.md", "README", 900),
         ("DESIGN.md", "DESIGN", 1500),
@@ -124,9 +136,9 @@ def workspace_context(workspace: str, limit: int = 4000) -> str:
             head = doc.read_text(encoding="utf-8", errors="replace")[:size]
         except OSError:
             continue
-        parts.append(f"《{title} 节选》\n{head}")
+        parts.append(f"《{title} 节选》\n{_clip(head, size)}")
 
-    return "\n\n".join(parts)[:limit]
+    return _clip("\n\n".join(parts), limit)
 
 
 def parse_subtasks(text: str, *, limit: int, fallback: str) -> list[str]:

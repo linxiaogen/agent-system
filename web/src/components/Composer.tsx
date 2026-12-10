@@ -89,11 +89,11 @@ export function Composer({ disabled, writeEnabled = false, focusToken = 0, onCre
         className={`${field} w-full resize-y leading-relaxed placeholder:text-dim/60`}
       />
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <select
           value={mode}
           onChange={(event) => setMode(event.target.value as RunMode)}
-          className={field}
+          className={`${field} shrink-0`}
         >
           <option value="run">run · 干活</option>
           <option value="fanout">fanout · 文档级并发评审</option>
@@ -108,21 +108,22 @@ export function Composer({ disabled, writeEnabled = false, focusToken = 0, onCre
             max={limit[1]}
             onChange={(event) => setN(Number(event.target.value))}
             title="并发路数"
-            className={`${field} tnum w-[68px]`}
+            className={`${field} tnum w-[68px] shrink-0`}
           />
         )}
 
+        {/* 窄屏把 workspace 换到第二行，否则这个输入框会被挤成一条缝 */}
         <input
           value={workspace}
           onChange={(event) => setWorkspace(event.target.value)}
           placeholder="workspace（相对仓库根，留空 = 根目录）"
-          className={`${field} flex-1 placeholder:text-dim/60`}
+          className={`${field} min-w-0 flex-1 basis-full placeholder:text-dim/60 sm:basis-0`}
         />
 
         <button
           type="submit"
           disabled={busy}
-          className="rounded-md bg-accent px-4 py-1.5 text-[12.5px] font-medium text-on-accent shadow-[0_0_18px_color-mix(in_srgb,var(--color-accent)_28%,transparent)] transition-all hover:brightness-110 disabled:opacity-50"
+          className="ml-auto shrink-0 rounded-md bg-accent px-4 py-1.5 text-[12.5px] font-medium text-on-accent shadow-[0_0_18px_color-mix(in_srgb,var(--color-accent)_28%,transparent)] transition-all hover:brightness-110 disabled:opacity-50 sm:ml-0"
         >
           {busy ? "发起中…" : "发起"}
         </button>

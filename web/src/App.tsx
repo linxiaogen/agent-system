@@ -340,42 +340,51 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
+      <header className="flex h-12 shrink-0 items-center gap-2 overflow-hidden border-b border-line px-3 sm:gap-3 sm:px-4">
         <button
           type="button"
           aria-label="切换列表"
           onClick={() => setSidebarOpen((value) => !value)}
-          className="rounded-md border border-line px-2 py-0.5 text-[12px] text-dim transition-colors hover:text-text lg:hidden"
+          className="shrink-0 rounded-md border border-line px-2 py-0.5 text-[12px] text-dim transition-colors hover:text-text lg:hidden"
         >
           ☰
         </button>
-        <span className="grid h-6 w-6 place-items-center rounded-md bg-gradient-to-br from-brand-from to-brand-to text-[11px] font-bold text-brand-ink shadow-[0_0_14px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]">
+        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-gradient-to-br from-brand-from to-brand-to text-[11px] font-bold text-brand-ink shadow-[0_0_14px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]">
           A
         </span>
-        <a href="/" className="text-[13.5px] font-semibold tracking-tight">Agent Studio</a>
-        <span className={badgeClass}>{badge}</span>
-        <span className="tnum text-[11.5px] text-dim/80">{runs.length} runs</span>
+        {/* 窄屏只留标志方块：整个标题挤在这里会把每一项都压成竖排 */}
+        <a href="/" className="hidden whitespace-nowrap text-[13.5px] font-semibold tracking-tight sm:inline">
+          Agent Studio
+        </a>
+        <span className={`${badgeClass} hidden whitespace-nowrap sm:inline-block`}>{badge}</span>
+        <span className="tnum hidden whitespace-nowrap text-[11.5px] text-dim/80 sm:inline">
+          {runs.length} runs
+        </span>
 
         <button
           type="button"
+          title="新对话（回到发起新任务）"
           onClick={() => {
             setCurrent(null);
             setComposerFocus((value) => value + 1);
           }}
-          className="rounded-md border border-line px-2 py-0.5 text-[11.5px] text-dim transition-colors hover:border-dim/40 hover:text-text"
+          className="shrink-0 whitespace-nowrap rounded-md border border-line px-2 py-0.5 text-[11.5px] text-dim transition-colors hover:border-dim/40 hover:text-text"
         >
-          ＋ 新对话
+          ＋<span className="hidden sm:inline"> 新对话</span>
         </button>
 
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
           {error && (
-            <span className="max-w-[340px] truncate text-[11.5px] text-err" title={error}>
+            <span
+              className="max-w-[100px] truncate text-[11.5px] text-err sm:max-w-[340px]"
+              title={error}
+            >
               {error}
             </span>
           )}
           <ThemeToggle />
           {session?.authenticated ? (
-            <span className="flex items-center gap-1.5 text-[11.5px] text-ok">
+            <span className="hidden items-center gap-1.5 text-[11.5px] text-ok sm:flex">
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-ok" />
               已登录
             </span>

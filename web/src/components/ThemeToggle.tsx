@@ -28,9 +28,11 @@ export function ThemeToggle() {
       type="button"
       onClick={() => setTheme(next)}
       title={`切到${next === "light" ? "浅色" : "深色"}`}
-      className="rounded-md border border-line px-2 py-0.5 text-[11.5px] text-dim transition-colors hover:border-dim/40 hover:text-text"
+      aria-label={`切到${next === "light" ? "浅色" : "深色"}`}
+      className="shrink-0 whitespace-nowrap rounded-md border border-line px-2 py-0.5 text-[11.5px] text-dim transition-colors hover:border-dim/40 hover:text-text"
     >
-      {theme === "dark" ? "☾ 深色" : "☀ 浅色"}
+      {theme === "dark" ? "☾" : "☀"}
+      <span className="hidden sm:inline"> {theme === "dark" ? "深色" : "浅色"}</span>
     </button>
   );
 }

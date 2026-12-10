@@ -35,16 +35,16 @@ export function LoginForm({ onLogin }: Props) {
         onChange={(event) => setPassword(event.target.value)}
         placeholder="口令"
         autoComplete="current-password"
-        className="w-[150px] rounded-md border border-line bg-bg px-2.5 py-1 text-[12px] outline-none transition-colors focus:border-accent/60"
+        className="w-[104px] shrink-0 rounded-md border border-line bg-bg px-2.5 py-1 text-[12px] outline-none transition-colors focus:border-accent/60 sm:w-[150px]"
       />
       <button
         type="submit"
         disabled={busy}
-        className="rounded-md bg-accent px-3 py-1 text-[12px] text-bg disabled:opacity-50"
+        className="shrink-0 rounded-md bg-accent px-3 py-1 text-[12px] text-bg disabled:opacity-50"
       >
         登录
       </button>
-      {error && <span className="text-[11.5px] text-err">{error}</span>}
+      {error && <span className="hidden text-[11.5px] text-err sm:inline">{error}</span>}
     </form>
   );
 }
