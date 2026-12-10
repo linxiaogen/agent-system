@@ -22,9 +22,12 @@ export default function App() {
   const [nonce, setNonce] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [artifactsOpen, setArtifactsOpen] = useState(true);
+  // null = 跟随内容自动决定（有产物才显示），用户点过之后才变成显式开关
+  const [artifactsOverride, setArtifactsOverride] = useState<boolean | null>(null);
   const currentRef = useRef<RunSummaryRow | null>(null);
   currentRef.current = current;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
 
   const refreshRuns = useCallback(async () => {
     try {
@@ -123,6 +126,32 @@ export default function App() {
     [timeline.blocks],
   );
 
+  // 没产物的 run 不该白占 340px——跟着内容走，除非用户手动点过
+  const artifactsVisible = artifactsOverride ?? artifacts.length > 0;
+
+  // 切 run 时把"跟随底部"的意图恢复成默认，别把上一条的滚动位置带过来
+  useEffect(() => {
+    stickToBottom.current = true;
+    setArtifactsOverride(null);
+  }, [current?.run_id]);
+
+  // 用户在底部附近时才自动滚动；他自己往上翻了就别抢
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const onScroll = () => {
+      stickToBottom.current =
+        element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+    };
+    element.addEventListener("scroll", onScroll, { passive: true });
+    return () => element.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (element && stickToBottom.current) element.scrollTop = element.scrollHeight;
+  }, [timeline.blocks]);
+
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-3 border-b border-line px-4 py-2">
@@ -160,14 +189,14 @@ export default function App() {
             retries={stream.retries}
             ended={stream.ended}
             artifactCount={artifacts.length}
-            artifactsOpen={artifactsOpen}
+            artifactsOpen={artifactsVisible}
             onCancel={() => void cancel()}
             onHistory={() => setHistoryOpen(true)}
-            onToggleArtifacts={() => setArtifactsOpen((value) => !value)}
+            onToggleArtifacts={() => setArtifactsOverride(!artifactsVisible)}
           />
 
           <div className="flex min-h-0 flex-1">
-            <div className="min-w-0 flex-1 overflow-y-auto">
+            <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto">
               <Timeline
                 blocks={timeline.blocks}
                 canAct={canAct}
@@ -182,8 +211,8 @@ export default function App() {
               />
             </div>
 
-            {artifactsOpen && (
-              <ArtifactsPane artifacts={artifacts} onClose={() => setArtifactsOpen(false)} />
+            {artifactsVisible && (
+              <ArtifactsPane artifacts={artifacts} onClose={() => setArtifactsOverride(false)} />
             )}
           </div>
 

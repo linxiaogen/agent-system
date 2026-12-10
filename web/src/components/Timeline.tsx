@@ -117,7 +117,11 @@ export function Timeline({ blocks, canAct, onDecide, onAnswer }: Props) {
                   {block.stopped && (
                     <div className="mb-1 text-[12px] text-err">⚠ 预算耗尽，这份调研不算数</div>
                   )}
-                  <Markdown text={block.text} />
+                  {block.text ? (
+                    <Markdown text={block.text} />
+                  ) : (
+                    <div className="text-[12px] text-dim">（这一路没有产出结论）</div>
+                  )}
                 </div>
               </div>
             );
