@@ -4,8 +4,8 @@
 
 **当前进度：M6** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
 持久化）、M2（人机暂停：审批 + 反问）、M3（`Send` 扇出）、M4（supervisor + 子图
-worker）、M5（custom 流 + 时间旅行）之后，加了**只读回放界面**：浏览器里看 run
-列表、事件时间线、diff 和快照历史。
+worker）、M5（custom 流 + 时间旅行）之后，加了**Web 界面**：回放 run 列表 / 事件时间线 /
+diff / 快照，配了口令还能登录发起 run 和点审批。
 
 ---
 
@@ -176,9 +176,10 @@ $env:AGENT_WEB_PASSWORD='自己定一个'
    登录失败按 IP 限流，挡在线爆破。
 2. **workspace 必须落在仓库根之下**（`AGENT_WORKSPACE_ROOT` 可改），
    即使拿到口令也别想指到任意目录去跑命令。
-3. **Web 不亲自跑图**：`POST /api/runs` 是 spawn 一个 `python -m cli.main run`
+3. **Web 不亲自跑图**：`POST /api/runs` 是 spawn 一个 `python -m cli.main ...`
    子进程。进程隔离、崩了不带走 Web，事件照旧写 JSONL，SSE 直接 tail。
-4. **目前只开放 `mode=run`**（fanout / team 还没接进 Web）。
+4. **三种模式都能发起**：`run`（干活）、`fanout`（1-8 路并发评审）、
+   `team`（1-4 个 worker 子图调研）。
 
 它仍然**不是**公网就绪的：没有 TLS、没有按用户的权限、没有容器隔离。
 按 DESIGN.md §9/§10 的规划，真正上线前这些都得补。

@@ -208,6 +208,13 @@ def _print_pending(run_id: str, pending: dict) -> None:
 # --------------------------------------------------------------------------- #
 # 主流程
 # --------------------------------------------------------------------------- #
+def _ensure_fresh_run_id(run_id: str | None) -> None:
+    """Web 会先定 run_id 再起子进程；撞上已有日志就拒绝，别把两次 run 写进同一份。"""
+    if run_id and (LOG_DIR / f"{run_id}.jsonl").exists():
+        console.print(f"[red]run_id 已经存在：{run_id}[/red]")
+        raise typer.Exit(code=2)
+
+
 async def _run(
     task: str,
     workspace: Path,
@@ -416,13 +423,14 @@ async def _fanout(
     model,
     *,
     db_path: str | Path | None = None,
+    run_id: str | None = None,
 ) -> dict:
     """把一个任务拆成 N 路并发（Send + reducer），最后汇总。
 
     刻意**不打印流式 token**：三路 worker 并发时增量会交错成一片乱码，
     所以每条结论都在 ``worker.result`` 事件里整段打印。
     """
-    run_id = new_run_id()
+    run_id = run_id or new_run_id()
     bus, sink = _bus_for(run_id, stream=False)
     translator = Translator(bus)
 
@@ -492,12 +500,13 @@ async def _team(
     model,
     *,
     db_path: str | Path | None = None,
+    run_id: str | None = None,
 ) -> dict:
     """supervisor 分派 N 个 worker 子图并发调研；评审不够就再派一轮。
 
     同样不打印流式 token：worker 是子图，各路增量会交错。
     """
-    run_id = new_run_id()
+    run_id = run_id or new_run_id()
     bus, sink = _bus_for(run_id, stream=False)
     translator = Translator(bus)
 
@@ -639,9 +648,7 @@ def run(
     if not ws.exists():
         console.print(f"[red]工作目录不存在：{ws}[/red]")
         raise typer.Exit(code=2)
-    if run_id and (LOG_DIR / f"{run_id}.jsonl").exists():
-        console.print(f"[red]run_id 已经存在：{run_id}[/red]")
-        raise typer.Exit(code=2)
+    _ensure_fresh_run_id(run_id)
 
     steps = max_steps if max_steps is not None else _env_int("MAX_STEPS", 30)
     tokens = max_tokens if max_tokens is not None else _env_int("RUN_TOKEN_BUDGET", 0)
@@ -664,6 +671,7 @@ def fanout(
     workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w", help="工作目录"),
     n: int = typer.Option(3, "--tasks", "-n", help="并发路数（1-8）"),
     model: str | None = typer.Option(None, "--model", help="覆盖 LLM_MODEL"),
+    run_id: str | None = typer.Option(None, "--run-id", help="指定 run id（Web 起子进程时用）"),
 ) -> None:
     """把一个任务拆成 N 路并发跑（Send 扇出 + reducer 合并）。"""
     ws = workspace.resolve()
@@ -673,8 +681,9 @@ def fanout(
     if not 1 <= n <= 8:
         console.print(f"[red]--tasks 只能是 1-8，你给了 {n}[/red]")
         raise typer.Exit(code=2)
+    _ensure_fresh_run_id(run_id)
 
-    asyncio.run(_fanout(task, ws, n, make_model(model)))
+    asyncio.run(_fanout(task, ws, n, make_model(model), run_id=run_id))
 
 
 @app.command()
@@ -683,6 +692,7 @@ def team(
     workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w", help="工作目录"),
     n: int = typer.Option(2, "--workers", "-n", help="worker 数量（1-4）"),
     model: str | None = typer.Option(None, "--model", help="覆盖 LLM_MODEL"),
+    run_id: str | None = typer.Option(None, "--run-id", help="指定 run id（Web 起子进程时用）"),
 ) -> None:
     """supervisor 分派 N 个 worker（子图，能自己读代码）并发调研，再评审汇总。"""
     ws = workspace.resolve()
@@ -692,8 +702,9 @@ def team(
     if not 1 <= n <= 4:
         console.print(f"[red]--workers 只能是 1-4，你给了 {n}[/red]")
         raise typer.Exit(code=2)
+    _ensure_fresh_run_id(run_id)
 
-    asyncio.run(_team(task, ws, n, make_model(model)))
+    asyncio.run(_team(task, ws, n, make_model(model), run_id=run_id))
 
 
 @app.command()

@@ -162,6 +162,7 @@ class RunRequest(BaseModel):
     task: str = Field(min_length=1, max_length=4000)
     workspace: str | None = None
     mode: str = "run"
+    n: int | None = None
 
 
 class ResumeRequest(BaseModel):
@@ -194,9 +195,26 @@ def api_login(body: LoginBody, request: Request, response: Response) -> dict[str
 
 @app.post("/api/runs", dependencies=[Depends(auth.require)])
 def api_create_run(body: RunRequest) -> dict[str, Any]:
-    """起一个 run。真正执行的是子进程里的 CLI，Web 只负责编排。"""
-    if body.mode != "run":
-        raise HTTPException(status_code=400, detail="Web 目前只支持 mode=run")
+    """起一个 run。真正执行的是子进程里的 CLI，Web 只负责编排。
+
+    ``mode`` 支持 run / fanout / team；fanout 的并发路数 1-8，team 是 1-4。
+    """
+    if body.mode not in runner.MODE_LIMITS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的 mode：{body.mode}（可选：{', '.join(runner.MODE_LIMITS)}）",
+        )
+
+    n = body.n
+    limits = runner.MODE_LIMITS[body.mode]
+    if limits is not None:
+        n = n if n is not None else runner.MODE_DEFAULT_N.get(body.mode, 2)
+        low, high = limits
+        if not low <= n <= high:
+            raise HTTPException(
+                status_code=400, detail=f"{body.mode} 的并发路数只能是 {low}-{high}，你给了 {n}"
+            )
+
     try:
         workspace = runner.resolve_workspace(body.workspace)
     except ValueError as exc:
@@ -204,11 +222,19 @@ def api_create_run(body: RunRequest) -> dict[str, Any]:
 
     run_id = new_run_id()
     try:
-        handle = runner.start_run(task=body.task, workspace=workspace, run_id=run_id)
+        handle = runner.start_run(
+            task=body.task, workspace=workspace, run_id=run_id, mode=body.mode, n=n
+        )
     except OSError as exc:  # noqa: BLE001 - 起不来要给出可读原因
         raise HTTPException(status_code=500, detail=f"启动失败：{exc}") from exc
 
-    return {"run_id": run_id, "pid": handle.pid, "workspace": str(workspace)}
+    return {
+        "run_id": run_id,
+        "pid": handle.pid,
+        "workspace": str(workspace),
+        "mode": body.mode,
+        "n": n,
+    }
 
 
 @app.post("/api/runs/{run_id}/resume", dependencies=[Depends(auth.require)])

@@ -1,6 +1,6 @@
-# Agent 系统设计方案 v2（LangGraph 版，待评审）
+# Agent 系统设计方案 v2（LangGraph 版）
 
-> 状态：草案，已按「用 LangGraph + 以学习为目标」重写
+> 状态：**M0–M6 已实现**（2026-12）。范围与偏差见 §11 的「状态」列和 §14。
 > 前一版（自研内核）见 git 历史 / 第 2 节说明
 
 ---
@@ -158,15 +158,18 @@ class Event(BaseModel):
 | `artifact.created` | diff / file |
 | `run.status` / `error` | 状态迁移 |
 
-| Method | Path |
-|---|---|
-| POST | `/api/auth/login` |
-| POST / GET | `/api/runs` |
-| GET | `/api/runs/{id}` |
-| GET | `/api/runs/{id}/events`（SSE，支持 Last-Event-ID） |
-| POST | `/api/runs/{id}/input`（审批/回答/追加） |
-| POST | `/api/runs/{id}/cancel` |
-| GET | `/api/runs/{id}/artifacts/{name}` |
+| Method | Path | 现状 |
+|---|---|---|
+| GET | `/api/auth/session` | ✅ 是否配了口令 / 是否已登录 |
+| POST | `/api/auth/login` | ✅ 单口令换签名 cookie |
+| POST | `/api/runs` | ✅ 起 run（`mode=run/fanout/team`），spawn CLI 子进程 |
+| GET | `/api/runs` | ✅ 列表 |
+| GET | `/api/runs/{id}` | ✅ 摘要 |
+| GET | `/api/runs/{id}/events` | ✅ SSE，支持 `Last-Event-ID`、`follow=1`、`debug=1` |
+| GET | `/api/runs/{id}/history` | ✅ 快照列表（M5 时间旅行的数据源） |
+| POST | `/api/runs/{id}/resume` | ✅ 批准 / 拒绝 / 回答（原 `/input`） |
+| POST | `/api/runs/{id}/cancel` | ✅ |
+| GET | `/api/runs/{id}/artifacts/{name}` | ❌ 未做（diff 已随 `artifact.created` 事件下发） |
 
 ---
 
@@ -174,23 +177,37 @@ class Event(BaseModel):
 
 ```
 agent-system/
-├─ DESIGN.md  pyproject.toml  Dockerfile  docker-compose.yml  Caddyfile
+├─ DESIGN.md  pyproject.toml  README.md
+├─ cli/
+│  ├─ main.py                     # run / fanout / team / resume / history / replay / web / doctor
+│  └─ render.py                   # 事件 → 终端渲染（不认识 LangGraph）
 ├─ server/
-│  ├─ main.py                     # FastAPI + 静态托管
-│  ├─ api/{auth,runs,events,artifacts}.py
+│  ├─ events.py                   # Event(seq) + EventBus + JSONL sink + 密钥脱敏
+│  ├─ obs.py                      # 消息序列化 + NullLogger
 │  ├─ graph/
 │  │  ├─ state.py                 # AgentState + reducers
-│  │  ├─ build.py                 # StateGraph 装配 + compile
+│  │  ├─ build.py                 # 主图装配（agent ⇄ tools + gate）
 │  │  ├─ nodes.py                 # call_model / human_gate
-│  │  └─ routes.py                # 条件边决策
+│  │  ├─ routes.py                # 条件边
+│  │  ├─ policy.py                # 审批策略（哪些命令必须先问人）
+│  │  ├─ fanout.py                # M3：planner → Send×N → worker → reduce
+│  │  └─ team.py                  # M4：supervisor → Send×N → worker[子图] → 评审
+│  ├─ stream/translate.py         # LangGraph 流 → 领域事件（唯一懂框架的模块）
+│  ├─ store/checkpoints.py        # AsyncSqliteSaver + 历史快照
 │  ├─ tools/{base,fs,shell,ask}.py
-│  ├─ stream/translate.py         # LangGraph 流 → 领域事件（唯一懂框架的地方）
-│  ├─ service/runs.py             # RunService：建 run、astream、resume、cancel
-│  └─ store/{db,events}.py
-├─ cli/main.py                    # 复用 RunService，不走 HTTP
-├─ web/                           # Vite + React + TS
-└─ data/                          # app.db + runs/<id>/
+│  └─ web/
+│     ├─ app.py                   # FastAPI：读取接口 + 登录 + 写接口
+│     ├─ runs.py                  # 扫 data/logs 的读取层（可单测）
+│     ├─ runner.py                # 把 run 变成子进程
+│     ├─ auth.py                  # 单口令 + HMAC cookie + 限流
+│     └─ static/index.html        # 单页前端
+├─ tests/                         # 96 个测试
+└─ data/                          # agent.db + logs/ + weblogs/（gitignore）
 ```
+
+**与最初设计的差异**：`service/runs.py`（RunService）没有单独建层——CLI 就是执行入口，
+Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、进程天然隔离，
+代价是 Web 只能轮询日志文件而不是进程内拿事件。
 
 **关键：`stream/translate.py` 是唯一同时懂 LangGraph 和我的事件的地方**，其他模块都不 import langgraph。这不是防框架，是为了 UI 可独立测试。
 
@@ -236,15 +253,15 @@ agent-system/
 
 每个阶段学一个 LangGraph 概念，同时产出一个能看见的功能。**不学「为了学」，学完立刻用在产品里。**
 
-| 阶段 | 学的 LangGraph 概念 | 产品产出 | 验收 |
-|---|---|---|---|
-| **M0** | `StateGraph` / State TypedDict / **reducer** / 节点 / 条件边 / `compile` | CLI agent 能修 bug | 手写 ReAct，**不用** `create_agent` |
-| **M1** | **checkpointer** / `thread_id` / `get_state` / 中断后恢复 | 重启进程能接上 | 杀进程重启，run 继续 |
-| **M2** | **`interrupt()` + `Command(resume=)`** | 审批卡、反问 | 危险操作停下来等你点 |
-| **M3** | `ToolNode` / 并行 tool calls / **`Send`（map-reduce fan-out）** / `Command(goto)` | 并行子任务 + 合并 | 一个任务拆 3 路并发 |
-| **M4** | **子图 subgraph** / supervisor 多 agent / reflection 回环 | 多 agent 演示 | 编排 agent 分派给 2 个 worker |
-| **M5** | `stream_mode="custom"` / `get_state_history` **时间旅行** | 历史回放 UI | 回到第 N 步重跑 |
-| **M6** | 部署 + 可观测 | 上线 | 外网域名访问 |
+| 阶段 | 学的 LangGraph 概念 | 产品产出 | 验收 | 状态 |
+|---|---|---|---|---|
+| **M0** | `StateGraph` / State TypedDict / **reducer** / 节点 / 条件边 / `compile` | CLI agent 能修 bug | 手写 ReAct，**不用** `create_agent` | ✅ |
+| **M1** | **checkpointer** / `thread_id` / `get_state` / 中断后恢复 | 重启进程能接上 | 杀进程重启，run 继续 | ✅ |
+| **M2** | **`interrupt()` + `Command(resume=)`** | 审批卡、反问 | 危险操作停下来等你点 | ✅ |
+| **M3** | `ToolNode` / 并行 tool calls / **`Send`（map-reduce fan-out）** / `Command(goto)` | 并行子任务 + 合并 | 一个任务拆 3 路并发 | ✅ |
+| **M4** | **子图 subgraph** / supervisor 多 agent / reflection 回环 | 多 agent 演示 | 编排 agent 分派给 2 个 worker | ✅ |
+| **M5** | `stream_mode="custom"` / `get_state_history` **时间旅行** | 历史回放 UI | 回到第 N 步重跑 | ✅ |
+| **M6** | 部署 + 可观测 | 上线 | 外网域名访问 | ⚠️ 一半：Web（只读回放 + 登录后可写）已做；Docker / Caddy / TLS **未做** |
 
 估时：M0 1.5d / M1 1d / M2 1d / M3 1.5d / M4 2d / M5 1d / M6 1d，约 9 天。
 
@@ -273,3 +290,44 @@ agent-system/
 4. 模型：OpenAI 兼容协议 + DeepSeek，给 key 和 model 名即可
 5. 服务器：有 Docker 吗？有域名吗？
 6. 要不要现在就上 **LangSmith** 做 trace（免费额度够学习用，能看到图的每一步）——学习期我建议开
+
+---
+
+## 14. 实现偏差与已知限制（2026-12 记）
+
+实现过程中改掉/简化了原设计的地方，以及**明确没做到**的部分。这一节比前 13 节更可信，
+因为它写的是跑过的东西。
+
+### 14.1 与原设计不同
+
+| 原设计 | 实际做法 | 原因 |
+|---|---|---|
+| Vite + React + TS + Tailwind | 单页 vanilla JS（`server/web/static/index.html`） | 无构建步骤，改完刷新即可；代价是没有组件化 |
+| `service/runs.py` 的 RunService | Web spawn `python -m cli.main ...` 子进程 | 少一层封装、进程隔离；代价是只能轮询日志 |
+| 事件存 SQLite(WAL) EventStore | 只有 JSONL | 两层持久化目前只落地了 checkpointer 那层 |
+| `gate → agent`（§5 的图） | 批准 → `tools`，拒绝 → `agent` | 按原样会让模型重复发同一个危险调用，撞 gate 死循环 |
+| worker 全都能用工具 | M3 的 worker 是叶子节点；M4 的才是子图 | 分级学习：先学 `Send` 机制，再学子图 |
+
+### 14.2 明确没做的
+
+1. **部署**：没有 Dockerfile / Caddy / TLS。M6 只做了应用层。
+2. **审批不是沙箱**：`policy.py` 是正则名单。真机上已经出现过一次绕过——
+   `rm -f` 被拦后，模型改用 `python -c "os.remove(...)"` 删同样的文件。已补规则，
+   但这是打地鼠；真正隔离要靠容器（§9 最后一行说的就是这个）。
+3. **没有用户体系**：单口令 + 签名 cookie，改口令 = 所有会话失效；没有按用户权限。
+4. **前端没有自动化测试**：JS 只做了手工验证 + 把纯函数抠出来用 node 跑
+   （Markdown 渲染的死循环就是这么发现的）。
+5. **EventStore / 回放游标**：SSE 的重连靠 `Last-Event-ID`（`seq`），但没有独立的事件库，
+   所以「跨 run 检索事件」做不到。
+
+### 14.3 验收是怎么做的
+
+| 里程碑 | 验证方式 |
+|---|---|
+| M0 | 修好 `examples/buggy_calc` 的 4 个红测试 |
+| M1 | 真起一个 run，跑到第 2 步时 `job_kill` 杀进程，`agent resume` 接着跑完 |
+| M2 | 真模型触发 `rm -rf` → 挂起 → `--approve` 执行；`ask_user` → 挂起 → `--answer` |
+| M3 | 3 路并发各 0.25s，总墙钟 < 0.6s；`worker.result` 到达顺序乱序 = 并发证据 |
+| M4 | 2 个 worker 子图各 3 步、5-6 次工具调用，评审一次通过 |
+| M5 | `agent history` 列快照；`agent replay --step 5` 后历史从 9 个涨到 13 个（新分支） |
+| M6 | 浏览器里登录 → 发起 run → 看流式输出；审批卡片上点批准；`agent demo` 回归 |

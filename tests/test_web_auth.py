@@ -136,6 +136,49 @@ def test_unsupported_mode_rejected(
 ) -> None:
     monkeypatch.setenv("AGENT_WORKSPACE_ROOT", str(tmp_path))
     client.post("/api/auth/login", json={"password": PASSWORD})
-    response = client.post("/api/runs", json={"task": "x", "mode": "team"})
+    response = client.post("/api/runs", json={"task": "x", "mode": "bogus"})
     assert response.status_code == 400
-    assert "mode=run" in response.json()["detail"]
+    assert "不支持的 mode" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "n"),
+    [("fanout", 9), ("team", 5), ("team", 0)],
+)
+def test_mode_concurrency_limits(
+    client: TestClient, with_password: None, monkeypatch, tmp_path: Path, mode: str, n: int
+) -> None:
+    monkeypatch.setenv("AGENT_WORKSPACE_ROOT", str(tmp_path))
+    client.post("/api/auth/login", json={"password": PASSWORD})
+    response = client.post("/api/runs", json={"task": "x", "mode": mode, "n": n})
+    assert response.status_code == 400, response.text
+    assert "并发路数" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(("mode", "n"), [("run", None), ("fanout", 2), ("team", 3)])
+def test_each_mode_spawns_with_right_argv(
+    client: TestClient, with_password: None, monkeypatch, tmp_path: Path, mode: str, n
+) -> None:
+    """Web 只是编排进程：真正跑图的是 CLI 子进程，argv 必须拼对。"""
+    monkeypatch.setenv("AGENT_WORKSPACE_ROOT", str(tmp_path))
+    client.post("/api/auth/login", json={"password": PASSWORD})
+
+    captured: dict = {}
+    fake = SimpleNamespace(pid=1)
+
+    def fake_start(**kwargs):
+        captured.update(kwargs)
+        return fake
+
+    monkeypatch.setattr(runner, "start_run", fake_start)
+    body = {"task": "跑一下", "mode": mode}
+    if n is not None:
+        body["n"] = n
+    response = client.post("/api/runs", json=body)
+
+    assert response.status_code == 200, response.text
+    assert captured["mode"] == mode
+    if n is not None:
+        assert captured["n"] == n
+    else:
+        assert captured["n"] is None

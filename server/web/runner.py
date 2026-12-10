@@ -73,12 +73,32 @@ def _spawn(run_id: str, argv: list[str], kind: str) -> Handle:
     return handle
 
 
-def start_run(*, task: str, workspace: Path, run_id: str) -> Handle:
-    argv = [
-        sys.executable, "-m", "cli.main", "run", task,
-        "-w", str(workspace), "--run-id", run_id,
-    ]
-    return _spawn(run_id, argv, "run")
+#: 每种模式允许的并发路数（run 没有这个概念）
+MODE_LIMITS: dict[str, tuple[int, int] | None] = {
+    "run": None,
+    "fanout": (1, 8),
+    "team": (1, 4),
+}
+MODE_DEFAULT_N = {"fanout": 3, "team": 2}
+
+
+def start_run(
+    *,
+    task: str,
+    workspace: Path,
+    run_id: str,
+    mode: str = "run",
+    n: int | None = None,
+) -> Handle:
+    """按模式拼 argv。任务文本作为单个参数传入，不会变成 shell 注入。"""
+    if mode not in MODE_LIMITS:
+        raise ValueError(f"不支持的 mode：{mode}")
+
+    argv = [sys.executable, "-m", "cli.main", mode, task, "-w", str(workspace)]
+    if MODE_LIMITS[mode] is not None:
+        argv += ["-n", str(n or MODE_DEFAULT_N.get(mode, 2))]
+    argv += ["--run-id", run_id]
+    return _spawn(run_id, argv, mode)
 
 
 def resume_run(
