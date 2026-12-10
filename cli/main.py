@@ -760,7 +760,7 @@ def web(
     host: str = typer.Option("127.0.0.1", "--host", help="绑定地址（默认只本机）"),
     port: int = typer.Option(8000, "--port", "-p", help="端口"),
 ) -> None:
-    """启动只读回放界面：看 run 列表、事件时间线、快照历史（不能发起 run）。"""
+    """启动回放界面：默认只读；配了 AGENT_WEB_PASSWORD 才能登录发起 run / 审批。"""
     try:
         import uvicorn
     except ImportError:

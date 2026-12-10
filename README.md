@@ -12,9 +12,10 @@ worker）、M5（custom 流 + 时间旅行）之后，加了**只读回放界面
 ## 快速开始
 
 ```powershell
-# 0. 依赖已经装好（.venv + langgraph 1.3.0）。重建环境时：
+# 0. 依赖（.venv + langgraph）。重建环境时：
 #    .\scripts\fix_venv.ps1        # 先修 Windows 临时目录权限问题
-#    .\.venv\Scripts\python.exe -m pip install -e ".[dev]" --no-build-isolation
+#    .\.venv\Scripts\python.exe -m pip install -e ".[dev,web]" --no-build-isolation
+#    ↑ 只想跑 CLI 可以省掉 web（不加 fastapi / uvicorn）
 
 # 1. 配置
 Copy-Item .env.example .env
@@ -28,6 +29,10 @@ notepad .env        # 填 LLM_API_KEY（DeepSeek / OpenAI / 任意 OpenAI 兼容
 
 # 或者手工指定工作区
 .\.venv\Scripts\agent.exe run "修好这个仓库里失败的测试" -w .tmp\work
+
+# Web 界面（可选，需先装 web 依赖）
+$env:AGENT_WEB_PASSWORD='自己定一个'   # 不设则只读
+.\.venv\Scripts\agent.exe web --port 8000   # → http://127.0.0.1:8000
 ```
 
 跑完看日志：`data/logs/<run_id>.jsonl`，里面是每一次完整的 prompt 和响应。
