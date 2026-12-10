@@ -73,6 +73,7 @@ def tail_events(path: Path, max_bytes: int = _TAIL_BYTES) -> list[dict[str, Any]
 _STATUS_BY_LAST = {
     "run.finished": "finished",
     "run.failed": "failed",
+    "run.paused": "waiting",
     "approval.requested": "waiting",
     "ask.requested": "waiting",
 }

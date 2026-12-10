@@ -17,19 +17,25 @@ import json
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
+from server.obs import new_run_id
 from server.store.checkpoints import list_history, open_checkpointer
+from server.web import auth, runner
 from server.web import runs as runstore
 
 STATIC_DIR = Path(__file__).parent / "static"
 
 app = FastAPI(
     title="agent-system · 回放",
-    description="只读：看 run 列表、事件时间线、快照历史。要发起 run 请用 CLI。",
-    version="0.1.0",
+    description=(
+        "默认只读：看 run 列表、事件时间线、快照历史。"
+        "配置 AGENT_WEB_PASSWORD 并登录后才能发起 run / 审批。"
+    ),
+    version="0.2.0",
 )
 
 
@@ -46,9 +52,22 @@ def api_runs() -> dict[str, Any]:
 @app.get("/api/runs/{run_id}")
 def api_run(run_id: str) -> dict[str, Any]:
     path = runstore.event_path(run_id)
-    if not path.exists():
-        raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
-    return runstore.summarise(path)
+    if path.exists():
+        return runstore.summarise(path)
+    # Web 刚起的 run 可能还没写出第一行日志；这时给个"运行中"的占位而不是 404，
+    # 否则前端一发起就报错（真机踩过）。
+    if runner.is_known(run_id):
+        return {
+            "run_id": run_id,
+            "mode": "run",
+            "task": None,
+            "model": None,
+            "workspace": None,
+            "events": 0,
+            "status": "running",
+            "updated_at": None,
+        }
+    raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
 
 
 @app.get("/api/runs/{run_id}/history")
@@ -112,7 +131,8 @@ async def api_events(
     - ``debug=1`` 时连 llm.* 一起推（排查用，注意里面有 prompt 原文）
     - 带 ``Last-Event-ID`` 头则从该事件之后续传
     """
-    if not runstore.event_path(run_id).exists():
+    # 刚起的 run 日志可能还没落盘，这时也给它开绿灯（follow 会等它写出来）
+    if not runstore.event_path(run_id).exists() and not runner.is_known(run_id):
         raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
 
     try:
@@ -129,6 +149,89 @@ async def api_events(
             "X-Accel-Buffering": "no",  # 反代别缓冲，否则 SSE 会攒一批才发
         },
     )
+
+
+# --------------------------------------------------------------------------- #
+# 登录与写接口（需要 AGENT_WEB_PASSWORD）
+# --------------------------------------------------------------------------- #
+class LoginBody(BaseModel):
+    password: str = Field(default="")
+
+
+class RunRequest(BaseModel):
+    task: str = Field(min_length=1, max_length=4000)
+    workspace: str | None = None
+    mode: str = "run"
+
+
+class ResumeRequest(BaseModel):
+    approve: bool = False
+    deny: bool = False
+    answer: str | None = None
+
+
+@app.get("/api/auth/session")
+def api_session(request: Request) -> dict[str, Any]:
+    return {
+        "write_enabled": auth.write_enabled(),
+        "authenticated": auth.authenticated(request),
+    }
+
+
+@app.post("/api/auth/login")
+def api_login(body: LoginBody, request: Request, response: Response) -> dict[str, Any]:
+    client = request.client.host if request.client else "-"
+    token = auth.login(body.password, client)
+    response.set_cookie(
+        auth.COOKIE,
+        token,
+        httponly=True,
+        samesite="lax",
+        max_age=auth.TTL_SECONDS,
+    )
+    return {"ok": True}
+
+
+@app.post("/api/runs", dependencies=[Depends(auth.require)])
+def api_create_run(body: RunRequest) -> dict[str, Any]:
+    """起一个 run。真正执行的是子进程里的 CLI，Web 只负责编排。"""
+    if body.mode != "run":
+        raise HTTPException(status_code=400, detail="Web 目前只支持 mode=run")
+    try:
+        workspace = runner.resolve_workspace(body.workspace)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    run_id = new_run_id()
+    try:
+        handle = runner.start_run(task=body.task, workspace=workspace, run_id=run_id)
+    except OSError as exc:  # noqa: BLE001 - 起不来要给出可读原因
+        raise HTTPException(status_code=500, detail=f"启动失败：{exc}") from exc
+
+    return {"run_id": run_id, "pid": handle.pid, "workspace": str(workspace)}
+
+
+@app.post("/api/runs/{run_id}/resume", dependencies=[Depends(auth.require)])
+def api_resume_run(run_id: str, body: ResumeRequest) -> dict[str, Any]:
+    if runner.is_running(run_id) and not runner.wait(run_id, timeout=3.0):
+        raise HTTPException(status_code=409, detail="这个 run 还在跑，等它停下来")
+    if sum([body.approve, body.deny, body.answer is not None]) != 1:
+        raise HTTPException(status_code=400, detail="approve / deny / answer 必须且只能给一个")
+
+    try:
+        handle = runner.resume_run(
+            run_id, approve=body.approve, deny=body.deny, answer=body.answer
+        )
+    except OSError as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"启动失败：{exc}") from exc
+    return {"run_id": run_id, "pid": handle.pid}
+
+
+@app.post("/api/runs/{run_id}/cancel", dependencies=[Depends(auth.require)])
+def api_cancel_run(run_id: str) -> dict[str, Any]:
+    if not runner.cancel(run_id):
+        raise HTTPException(status_code=409, detail="这个 run 不在运行中")
+    return {"cancelled": True, "run_id": run_id}
 
 
 # --------------------------------------------------------------------------- #

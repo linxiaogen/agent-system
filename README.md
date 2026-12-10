@@ -156,16 +156,39 @@ pip install -e ".[web]"                    # 首次要装 fastapi / uvicorn
 unified diff（`+`/`-` 上色）、审批和反问各有自己的卡片；`历史快照` 面板列出 M5 的
 每一步，并给出对应的 `agent replay` 命令（只读界面不替你执行）。
 
-**只读是刻意的决定，不是还没做完。** 没有任何能发起 run 的接口——`POST /api/runs`
-直接返回 405。`run_command` 能跑任意命令，审批背后是 `interrupt()` + checkpoint，
-放到公网之前得先有鉴权和容器隔离（DESIGN.md §9/§10）。在那之前，Web 只负责「看」。
+**默认只读；配了口令才可写。** 不配 `AGENT_WEB_PASSWORD` 时写接口整体关闭（403）：
+
+```powershell
+$env:AGENT_WEB_PASSWORD='自己定一个'
+.\.venv\Scripts\agent.exe web --port 8000
+```
+
+浏览器右上角登录后，底部会出现输入框（发起 run），审批卡片上会出现「批准 / 拒绝」按钮。
+
+写接口的安全靠四层，缺一层都别想上公网：
+
+1. **单口令 → HMAC 签名 cookie**：签名密钥由口令派生，改口令 = 所有会话失效；
+   登录失败按 IP 限流，挡在线爆破。
+2. **workspace 必须落在仓库根之下**（`AGENT_WORKSPACE_ROOT` 可改），
+   即使拿到口令也别想指到任意目录去跑命令。
+3. **Web 不亲自跑图**：`POST /api/runs` 是 spawn 一个 `python -m cli.main run`
+   子进程。进程隔离、崩了不带走 Web，事件照旧写 JSONL，SSE 直接 tail。
+4. **目前只开放 `mode=run`**（fanout / team 还没接进 Web）。
+
+它仍然**不是**公网就绪的：没有 TLS、没有按用户的权限、没有容器隔离。
+按 DESIGN.md §9/§10 的规划，真正上线前这些都得补。
 
 | Method | Path | 作用 |
 |---|---|---|
 | GET | `/api/runs` | run 列表（新的在前，带 mode / status / 事件数） |
-| GET | `/api/runs/{id}` | 单个 run 的摘要 |
+| GET | `/api/runs/{id}` | 单个 run 的摘要（刚起、日志还没落盘时返回 running） |
 | GET | `/api/runs/{id}/events` | SSE 回放：`Last-Event-ID` 续传、`follow=1` 追新、`debug=1` 看原文 |
 | GET | `/api/runs/{id}/history` | 快照列表（时间旅行的数据源） |
+| GET | `/api/auth/session` | 是否配了口令 / 是否已登录 |
+| POST | `/api/auth/login` | 口令换 cookie |
+| POST | `/api/runs` | 起一个 run（需登录） |
+| POST | `/api/runs/{id}/resume` | 批准 / 拒绝 / 回答（需登录） |
+| POST | `/api/runs/{id}/cancel` | 终止正在跑的子进程（需登录） |
 
 **默认过滤 `llm.request` / `llm.response`**：这两个事件里是完整 prompt，可能包含
 `.env` 里的密钥，不该直接推到浏览器。排查时加 `?debug=1` 才放行。

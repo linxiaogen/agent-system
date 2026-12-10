@@ -169,8 +169,8 @@ async def _drive(graph, inputs, config, translator: Translator, bus: EventBus) -
             )
         )
         raise
-    finally:
-        bus.emit("run.finished", usage=translator.usage)
+    # 注意：这里**不**发 run.finished。停在审批/反问上的 run 并没有结束，
+    # 由调用方在看过 snapshot 之后再决定发 run.finished 还是 run.paused。
 
 
 def _report(translator: Translator, sink: JsonlEventSink) -> None:
@@ -217,8 +217,10 @@ async def _run(
     stream: bool = True,
     max_tokens: int = 0,
     db_path: str | Path | None = None,
+    run_id: str | None = None,
 ) -> dict:
-    run_id = new_run_id()
+    # Web 会先定 run_id 再起子进程，好让前端立刻知道去 tail 哪个文件
+    run_id = run_id or new_run_id()
     bus, sink = _bus_for(run_id, stream)
     translator = Translator(bus)
 
@@ -248,6 +250,10 @@ async def _run(
             )
             await _drive(graph, inputs, config, translator, bus)
             pending = _pending_request(await graph.aget_state(config))
+            bus.emit(
+                "run.paused" if pending is not None else "run.finished",
+                usage=translator.usage,
+            )
     finally:
         sink.close()
 
@@ -379,6 +385,10 @@ async def _resume(
             )
             await _drive(graph, resume_input, config, translator, bus)
             pending = _pending_request(await graph.aget_state(config))
+            bus.emit(
+                "run.paused" if pending is not None else "run.finished",
+                usage=translator.usage,
+            )
     finally:
         if sink is not None:
             sink.close()
@@ -447,6 +457,7 @@ async def _fanout(
                 usage=translator.usage,
             )
             await _drive(graph, inputs, config, translator, bus)
+            bus.emit("run.finished", usage=translator.usage)
             snapshot = await graph.aget_state(config)
             findings = list(snapshot.values.get("findings") or [])
             summary = str(snapshot.values.get("summary") or "")
@@ -521,6 +532,7 @@ async def _team(
                 usage=translator.usage,
             )
             await _drive(graph, inputs, config, translator, bus)
+            bus.emit("run.finished", usage=translator.usage)
             snapshot = await graph.aget_state(config)
             summary = str(snapshot.values.get("summary") or "")
             results = list(snapshot.values.get("results") or [])
@@ -614,17 +626,29 @@ def run(
     max_tokens: int | None = typer.Option(None, "--max-tokens", help="token 预算上限"),
     model: str | None = typer.Option(None, "--model", help="覆盖 LLM_MODEL"),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="不打印流式 token"),
+    run_id: str | None = typer.Option(None, "--run-id", help="指定 run id（Web 起子进程时用）"),
 ) -> None:
     """在一个工作区里跑一个任务。"""
     ws = workspace.resolve()
     if not ws.exists():
         console.print(f"[red]工作目录不存在：{ws}[/red]")
         raise typer.Exit(code=2)
+    if run_id and (LOG_DIR / f"{run_id}.jsonl").exists():
+        console.print(f"[red]run_id 已经存在：{run_id}[/red]")
+        raise typer.Exit(code=2)
 
     steps = max_steps if max_steps is not None else _env_int("MAX_STEPS", 30)
     tokens = max_tokens if max_tokens is not None else _env_int("RUN_TOKEN_BUDGET", 0)
     asyncio.run(
-        _run(task, ws, steps, make_model(model), stream=not quiet, max_tokens=tokens)
+        _run(
+            task,
+            ws,
+            steps,
+            make_model(model),
+            stream=not quiet,
+            max_tokens=tokens,
+            run_id=run_id,
+        )
     )
 
 

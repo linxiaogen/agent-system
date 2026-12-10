@@ -165,12 +165,13 @@ def test_llm_prompts_are_filtered_by_default(logs: Path) -> None:
     assert "sk-abcdef" in debug, "debug=1 时才允许看原文"
 
 
-def test_no_write_endpoints(logs: Path) -> None:
-    """只读是设计决定：任何能发起 run 的写接口都必须不存在。
+def test_write_endpoints_are_gated(logs: Path, monkeypatch) -> None:
+    """写接口存在，但必须挡在门外：没配口令 403，配了没登录 401。"""
+    monkeypatch.delenv("AGENT_WEB_PASSWORD", raising=False)
+    assert client.post("/api/runs", json={"task": "x"}).status_code == 403
+    assert client.post("/api/runs/r1/cancel").status_code == 403
 
-    405 = 路径存在但方法不允许；404 = 这个路径压根没有。两种都算「不能写」。
-    """
-    assert client.post("/api/runs", json={"task": "x"}).status_code == 405
-    for path in ("/api/runs/run-a/input", "/api/runs/run-a/cancel", "/api/runs/run-a/approve"):
-        response = client.post(path, json={})
-        assert response.status_code in {404, 405}, f"{path} 居然可以写：{response.status_code}"
+    monkeypatch.setenv("AGENT_WEB_PASSWORD", "pw")
+    assert client.post("/api/runs", json={"task": "x"}).status_code == 401
+    assert client.post("/api/runs/r1/cancel").status_code == 401
+    assert client.post("/api/runs/r1/resume", json={"approve": True}).status_code == 401
