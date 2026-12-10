@@ -243,7 +243,8 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 - 事件协议在 `web/src/types.ts` 里是**判别式联合**（discriminated union），字段写错
   编译期就报错。写这个类型时当场发现 `api.history` 的返回结构我是凭记忆写的
   （写成 `next`，实际是 `checkpoint_id` / `results`）
-- `blocks.ts` 是纯函数，配了 16 条 vitest 用例（`npm test`）
+- `blocks.ts` 是纯函数，配了 21 条 vitest 用例（`npm test`；连同 `groupRuns.ts`、
+  Markdown 解析一共 39 条）
 
 ---
 
@@ -350,7 +351,8 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
    `rm -f` 被拦后，模型改用 `python -c "os.remove(...)"` 删同样的文件。已补规则，
    但这是打地鼠；真正隔离要靠容器（§9 最后一行说的就是这个）。
 3. **没有用户体系**：单口令 + 签名 cookie，改口令 = 所有会话失效；没有按用户权限。
-4. **前端测试只覆盖纯逻辑**：`blocks.ts`（事件 → 时间线）有 16 条 vitest 用例，
+4. **前端测试只覆盖纯逻辑**：`blocks.ts`（事件 → 时间线）21 条、`groupRuns.ts`
+   （分组 / 过滤）10 条、Markdown 解析 8 条，共 39 条 vitest 用例，
    `tsc --noEmit` 兜类型，Python 侧还有「index.html 引用的 js/css 必须能取到」
    兜白屏；但组件行为、DOM 交互、SSE 重连退避都还没有测试（要接
    `@testing-library/react` + `jsdom`）。

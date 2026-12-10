@@ -5,7 +5,7 @@
 **当前进度：M6** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
 持久化）、M2（人机暂停：审批 + 反问）、M3（`Send` 扇出）、M4（supervisor + 子图
 worker）、M5（custom 流 + 时间旅行）之后，加了**Web 界面**：回放 run 列表 / 事件时间线 /
-diff / 快照，配了口令还能登录发起 run 和点审批。
+diff，配了口令还能登录发起 run、点审批、以及在同一 thread 里接着聊。
 
 ![深色主界面](docs/screenshots/overview-dark.png)
 
@@ -14,7 +14,7 @@ diff / 快照，配了口令还能登录发起 run 和点审批。
   <img src="docs/screenshots/chat.png" width="49%" alt="多轮对话" />
 </p>
 
-上面是 team 模式（派活 → worker 调研 → 评审 → 结论）；左下是浅色主题，右下是多轮对话
+上面是 team 模式（派活 → worker 调研 → 评审 → 结论）；左边是浅色主题，右边是多轮对话
 （蓝色气泡是你的话，接着聊复用同一个 thread）。界面在 `web/`，Vite + React + TS + Tailwind。
 
 ---
@@ -178,7 +178,7 @@ pip install -e ".[web]"                    # 首次要装 fastapi / uvicorn
 cd web
 npm install          # 第一次
 npm run build        # tsc --noEmit + vite build → ../server/web/static
-npm test             # vitest：blocks.ts（事件 → 时间线）与 Markdown 解析，24 条用例
+npm test             # vitest：blocks.ts / groupRuns.ts / Markdown 解析，39 条用例
 npm run dev          # 开发模式：5173，/api 自动代理到 8000，支持热更新
 
 # 无头截图（用本机已装的 Chrome/Edge，不下载浏览器）
@@ -220,9 +220,9 @@ $env:AGENT_WEB_PASSWORD='自己定一个'
 .\.venv\Scripts\agent.exe web --port 8000
 ```
 
-浏览器右上角登录后，底部会出现输入框（发起 run），审批卡片上会出现「批准 / 拒绝」按钮。
+浏览器右上角登录后，底部输入框可用（发起 run），审批卡片上会出现「批准 / 拒绝」按钮。
 
-写接口的安全靠四层，缺一层都别想上公网：
+写接口的安全靠三条边界，缺一条都别想上公网：
 
 1. **单口令 → HMAC 签名 cookie**：签名密钥由口令派生，改口令 = 所有会话失效；
    登录失败按 IP 限流，挡在线爆破。
@@ -230,11 +230,13 @@ $env:AGENT_WEB_PASSWORD='自己定一个'
    即使拿到口令也别想指到任意目录去跑命令。
 3. **Web 不亲自跑图**：`POST /api/runs` 是 spawn 一个 `python -m cli.main ...`
    子进程。进程隔离、崩了不带走 Web，事件照旧写 JSONL，SSE 直接 tail。
-4. **三种模式都能发起**：`run`（干活）、`fanout`（1-8 路并发评审）、
-   `team`（1-4 个 worker 子图调研）。
 
-它仍然**不是**公网就绪的：没有 TLS、没有按用户的权限、没有容器隔离。
-按 DESIGN.md §9/§10 的规划，真正上线前这些都得补。
+三种模式都能发起：`run`（干活）、`fanout`（1-8 路并发评审）、
+`team`（1-4 个 worker 子图调研）。
+
+它仍然**不是**公网就绪的：没有 TLS、没有按用户的权限，每个 run 只是容器里的一个
+子进程而不是独立容器（没有按 run 的隔离）。按 DESIGN.md §9/§10 的规划，
+真正上线前这些都得补。
 
 | Method | Path | 作用 |
 |---|---|---|
@@ -282,10 +284,12 @@ Caddy 自动申请证书；反代里显式关了 SSE 缓冲（`flush_interval -1
 ## 测试（不需要 API key）
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m pytest -q     # 当前 102 条，4~5 秒
 ```
 
 `tests/test_graph.py` 用一个脚本化的假模型驱动整张图，验证工具真的被执行、预算真的会停。
+其余覆盖：审批策略、`Send` 扇出的并发、team 的返工回环、SSE 续传与过滤、
+rm 被拦后改道 `python -c` 的绕过、run_id 的路径穿越、Web 写接口的四种拒绝路径。
 
 ---
 
@@ -309,7 +313,7 @@ server/stream/translate.py  LangGraph 流 → 领域事件（唯一 import 框�
 server/obs.py            消息序列化 + NullLogger
 server/store/checkpoints.py  AsyncSqliteSaver 开关 + 从快照读 workspace + 列历史
 server/web/runs.py       扫 data/logs 的读取层（不 import FastAPI，可直接单测）
-server/web/app.py        FastAPI：只读回放 + 登录 + 写接口（起/续/取消）
+server/web/app.py        FastAPI：只读回放 + 登录 + 写接口（起 / 续 / 接着聊 / 取消）
 server/web/runner.py     把 run 变成子进程（进程隔离，崩了不带走 Web）
 server/web/auth.py       单口令 + HMAC 签名 cookie + 登录限流
 server/web/static/       前端构建产物（由 web/ 构建生成，已提交）
@@ -317,15 +321,19 @@ web/                     前端源码：Vite + React + TS + Tailwind
   src/types.ts           事件协议类型（照服务器实际字段写）
   src/useRunStream.ts    SSE 订阅：指数退避重连 + 30fps 合批 + seq 去重
   src/blocks.ts          事件流 → 时间线块（纯函数，好测）
-  src/blocks.test.ts     16 条 vitest 用例
+  src/blocks.test.ts     21 条 vitest 用例（事件 → 时间线的各种边角）
+  src/groupRuns.ts        左栏分组 / 过滤（纯函数，10 条用例）
+  src/groupRuns.test.ts
   src/components/        Timeline / ToolCard / ApprovalCard / AskCard /
-                         DiffView / ArtifactsPane / PlanCard / ContinueBox / Composer…
+                         DiffView / ArtifactsPane / PlanCard / ContinueBox /
+                         Composer / StatusBar / RunList / ThemeToggle / CopyButton
 Dockerfile               多阶段：Node 构建前端 → Python 运行时（非 root，单 worker）
 docker-compose.yml       app + 可选 Caddy
 Caddyfile                反代，SSE 关缓冲
 scripts/docker.ps1       构建/启动/日志的快捷入口
 cli/render.py            事件 → 终端渲染（不认识 LangGraph）
-cli/main.py              M0-M5 交互面（run / fanout / team / resume / history / replay）
+cli/main.py              交互面：run / fanout / team / chat / resume /
+                         history / replay / web / doctor
 ```
 
 **事件流是 M0 就已经拆开的**：CLI 只消费 `Event`，`astream` 的返回值整段丢给
@@ -334,7 +342,8 @@ SSE 的 `Last-Event-ID` 断线补发需要它。写/改文件会额外产出 `ar
 事件，里面是 unified diff——UI 的 DiffView 直接渲染它。
 
 **关键约束**：`cli/` 和 `server/` 都不 import LangGraph 之外的编排框架；
-将来接入 Web 时，`server/graph` 与 `server/tools` 原样复用。
+Web 就是照这条做的——`POST /api/runs` 只是 spawn 一个 CLI 子进程，
+`server/graph` 与 `server/tools` 一行没改就复用了。
 
 ---
 
