@@ -22,6 +22,7 @@ from dotenv import load_dotenv
 from langgraph.types import Command
 from rich.console import Console
 from rich.panel import Panel
+from rich.table import Table
 
 from cli.render import ConsoleSink
 from server.events import EventBus, JsonlEventSink
@@ -30,7 +31,13 @@ from server.graph.fanout import build_fanout_agent
 from server.graph.state import initial_state
 from server.graph.team import build_team_agent
 from server.obs import new_run_id
-from server.store.checkpoints import DEFAULT_DB, open_checkpointer, read_state, thread_config
+from server.store.checkpoints import (
+    DEFAULT_DB,
+    list_history,
+    open_checkpointer,
+    read_state,
+    thread_config,
+)
 from server.stream.translate import Translator
 from server.tools import build_default_tools
 
@@ -145,7 +152,7 @@ async def _drive(graph, inputs, config, translator: Translator, bus: EventBus) -
     """跑图：CLI 和 resume 共用这一段。``inputs=None`` 表示从 checkpoint 继续。"""
     try:
         async for mode, payload in graph.astream(
-            inputs, config=config, stream_mode=["messages", "updates"]
+            inputs, config=config, stream_mode=["messages", "updates", "custom"]
         ):
             translator.feed(mode, payload)
     except KeyboardInterrupt:
@@ -265,12 +272,17 @@ async def _resume(
     max_tokens: int | None = None,
     db_path: str | Path | None = None,
     decision: object = _UNSET,
+    checkpoint_id: str | None = None,
+    replay_step: int | None = None,
 ) -> dict:
     """从 checkpoint 继续一个没跑完的 run。
 
     只给 ``run_id`` 就够：workspace / budget / 历史消息全在快照里。
     ``decision`` 只在 run **停在审批/反问**时有用，会作为 ``Command(resume=...)``
     喂回被打断的那个节点。
+
+    ``checkpoint_id`` 是 M5 的时间旅行入口：指定它就从**历史快照**继续，
+    LangGraph 会以那个快照为父节点开出新分支（老分支不动）。
     """
     sink: JsonlEventSink | None = None
     translator: Translator | None = None
@@ -278,7 +290,7 @@ async def _resume(
 
     try:
         async with open_checkpointer(db_path or DEFAULT_DB) as saver:
-            values = await read_state(saver, run_id)
+            values = await read_state(saver, run_id, checkpoint_id)
             workspace = (values or {}).get("workspace")
             if not workspace:
                 console.print(
@@ -301,6 +313,8 @@ async def _resume(
                 logger=bus,
             )
             config = thread_config(run_id)
+            if checkpoint_id:
+                config["configurable"]["checkpoint_id"] = checkpoint_id
             snapshot = await graph.aget_state(config)
             pending = _pending_request(snapshot)
 
@@ -343,16 +357,19 @@ async def _resume(
                 await graph.aupdate_state(config, {"budget": budget})
 
             config["recursion_limit"] = int(budget.get("max_steps") or 30) * 2 + 4
+            label = f"replay 第 {replay_step} 步" if replay_step is not None else "resume"
             console.print(
-                f"[dim]resume run_id={run_id}  workspace={ws}  "
+                f"[dim]{label}  run_id={run_id}  workspace={ws}  "
                 f"下一步={list(snapshot.next)}[/dim]\n"
             )
             bus.emit(
-                "run.resumed",
+                "run.replayed" if replay_step is not None else "run.resumed",
                 workspace=str(ws),
                 next=list(snapshot.next),
                 budget=budget,
                 decision=None if decision is _UNSET else decision,
+                step=replay_step,
+                checkpoint_id=checkpoint_id,
             )
             # 只有「在等人」时决定才是 Command(resume=...)，否则就是普通续跑
             resume_input = (
@@ -527,6 +544,65 @@ async def _team(
     }
 
 
+async def _history(run_id: str, *, db_path: str | Path | None = None) -> list[dict]:
+    """列出 run 的所有快照。不需要模型——时间旅行要先看得见历史。"""
+    async with open_checkpointer(db_path or DEFAULT_DB) as saver:
+        items = await list_history(saver, run_id)
+
+    if not items:
+        console.print(f"[red]{db_path or DEFAULT_DB} 里没有 run {run_id} 的历史[/red]")
+        raise typer.Exit(code=2)
+
+    table = Table(title=f"run {run_id}（共 {len(items)} 个快照）")
+    table.add_column("#", justify="right", style="cyan")
+    table.add_column("step", justify="right")
+    table.add_column("来源", style="dim")
+    table.add_column("消息", justify="right")
+    table.add_column("时间", style="dim")
+    table.add_column("checkpoint", style="dim")
+    for item in items:
+        table.add_row(
+            str(item["index"]),
+            str(item.get("step")),
+            str(item.get("source") or "-"),
+            str(item["messages"]),
+            str(item.get("ts") or "")[:19],
+            # checkpoint id 是「时间戳前缀 + 唯一后缀」，前缀全都一样，截前面看不清
+            str(item.get("checkpoint_id") or "")[-12:],
+        )
+    console.print(table)
+    console.print("[dim]回到第 N 步重跑：agent replay <run_id> --step N[/dim]")
+    return items
+
+
+async def _replay(
+    run_id: str,
+    step: int,
+    model,
+    *,
+    stream: bool = True,
+    db_path: str | Path | None = None,
+) -> dict:
+    """把 run 拨回第 ``step`` 个快照再跑一遍（LangGraph 会开一条新分支）。"""
+    items = await _history(run_id, db_path=db_path)
+    if not 0 <= step < len(items):
+        console.print(f"[red]--step 超出范围：0..{len(items) - 1}[/red]")
+        raise typer.Exit(code=2)
+
+    target = items[step]
+    console.print(
+        f"[dim]回到第 {step} 步（checkpoint …{str(target['checkpoint_id'])[-12:]}）重跑[/dim]\n"
+    )
+    return await _resume(
+        run_id,
+        model=model,
+        stream=stream,
+        db_path=db_path,
+        checkpoint_id=target["checkpoint_id"],
+        replay_step=step,
+    )
+
+
 # --------------------------------------------------------------------------- #
 # 命令
 # --------------------------------------------------------------------------- #
@@ -588,6 +664,26 @@ def team(
         raise typer.Exit(code=2)
 
     asyncio.run(_team(task, ws, n, make_model(model)))
+
+
+@app.command()
+def history(run_id: str = typer.Argument(..., help="run id")) -> None:
+    """列出一个 run 的所有快照：# / step / 消息数 / 时间 / checkpoint。"""
+    asyncio.run(_history(run_id))
+
+
+@app.command()
+def replay(
+    run_id: str = typer.Argument(..., help="run id"),
+    step: int = typer.Option(-1, "--step", "-s", help="回到第几步（见 agent history）"),
+    model: str | None = typer.Option(None, "--model", help="覆盖 LLM_MODEL"),
+    quiet: bool = typer.Option(False, "--quiet", "-q", help="不打印流式 token"),
+) -> None:
+    """把 run 拨回第 N 步重跑（时间旅行）。"""
+    if step < 0:
+        console.print("[red]必须给 --step（先跑 agent history 看第几步）[/red]")
+        raise typer.Exit(code=2)
+    asyncio.run(_replay(run_id, step, make_model(model), stream=not quiet))
 
 
 @app.command()

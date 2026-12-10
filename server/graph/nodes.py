@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.config import get_stream_writer
 from langgraph.types import interrupt
 
 from server.graph.policy import approval_reason, decision_status, pending_tool_calls
@@ -69,6 +70,8 @@ def make_call_model(
 
         reason = _stop_reason(budget)
         if reason:
+            # M5：节点主动往 custom 流里写事件（不是让前端去猜 updates 的结构）
+            get_stream_writer()({"type": "budget.exhausted", "reason": reason})
             return {"messages": [AIMessage(content=reason)], "budget": budget}
         budget["steps_used"] += 1
 
@@ -83,6 +86,17 @@ def make_call_model(
         reply = await model.ainvoke(messages)
         usage = getattr(reply, "usage_metadata", None) or {}
         budget["tokens_used"] += int(usage.get("total_tokens", 0) or 0)
+        # M5：进度事件走 LangGraph 原生的 custom 流，翻译层负责变成领域事件。
+        # 没开 custom 流时 get_stream_writer() 是空写，不影响普通 ainvoke。
+        get_stream_writer()(
+            {
+                "type": "budget.updated",
+                "step": budget["steps_used"],
+                "max_steps": budget["max_steps"],
+                "tokens_used": budget["tokens_used"],
+                "max_tokens": budget["max_tokens"],
+            }
+        )
         logger.log(
             "llm.response",
             step=budget["steps_used"],

@@ -40,14 +40,51 @@ def thread_config(run_id: str) -> dict[str, Any]:
     return {"configurable": {"thread_id": run_id}}
 
 
-async def read_state(saver: AsyncSqliteSaver, run_id: str) -> dict[str, Any] | None:
-    """读某个 thread 最新快照的 channel 值。
+async def read_state(
+    saver: AsyncSqliteSaver,
+    run_id: str,
+    checkpoint_id: str | None = None,
+) -> dict[str, Any] | None:
+    """读某个 thread 快照的 channel 值。
 
+    ``checkpoint_id`` 为空时读最新快照（恢复用）；给定时读指定快照（时间旅行用）。
     没有这个 thread 时返回 ``None``。进程在最开始就死掉的情况下，
     最新快照可能还是初始输入（只有 ``__start__``），此时 ``workspace`` 缺失，
     调用方应当把它当成「不可恢复」处理。
     """
-    tup = await saver.aget_tuple(thread_config(run_id))
+    config = thread_config(run_id)
+    if checkpoint_id:
+        config["configurable"]["checkpoint_id"] = checkpoint_id
+    tup = await saver.aget_tuple(config)
     if tup is None:
         return None
     return dict(tup.checkpoint.get("channel_values") or {})
+
+
+async def list_history(saver: AsyncSqliteSaver, run_id: str) -> list[dict[str, Any]]:
+    """列出该 thread 的所有快照，**旧 → 新**，``index`` 就是「第几步」。
+
+    M5 的时间旅行靠它：先看历史，再挑一个 ``checkpoint_id`` 回去重跑。
+    不需要建图，所以列历史不需要模型、也不需要 API key。
+    """
+    items: list[dict[str, Any]] = []
+    async for tup in saver.alist(thread_config(run_id)):
+        checkpoint = tup.checkpoint or {}
+        metadata = tup.metadata or {}
+        values = checkpoint.get("channel_values") or {}
+        configurable = (tup.config or {}).get("configurable", {})
+        items.append(
+            {
+                "checkpoint_id": configurable.get("checkpoint_id"),
+                "step": metadata.get("step"),
+                "source": metadata.get("source"),
+                "ts": checkpoint.get("ts"),
+                "messages": len(values.get("messages") or []),
+                "results": len(values.get("findings") or values.get("results") or []),
+            }
+        )
+
+    items.reverse()  # alist 是最新在前，这里翻成「按时间推进」
+    for index, item in enumerate(items):
+        item["index"] = index
+    return items

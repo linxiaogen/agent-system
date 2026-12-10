@@ -2,9 +2,9 @@
 
 用 LangGraph 从零搭的 agent，CLI + Web（Web 在 M1 之后加入）。设计见 [DESIGN.md](DESIGN.md)。
 
-**当前进度：M4** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
-持久化）、M2（人机暂停：审批 + 反问）、M3（`Send` 扇出）之上，加了
-**supervisor + 子图 worker**：worker 从「叶子节点」升级成真正的 agent，能自己读代码。
+**当前进度：M5** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
+持久化）、M2（人机暂停：审批 + 反问）、M3（`Send` 扇出）、M4（supervisor + 子图
+worker）之上，加了 **custom 流 + 时间旅行**：能看每个快照，也能拨回第 N 步重跑。
 
 ---
 
@@ -126,6 +126,23 @@ worker 只给**只读工具**（list_files / read_file）：它们是调研员�
 现在 prompt 里明说「你最多 N 轮，最后一轮必须直接给结论」；真撞了预算也会被标成
 `stopped`，不会当成有效结论汇总。
 
+## 时间旅行（M5）
+
+```powershell
+.\.venv\Scripts\agent.exe history <run_id>          # 看这个 run 的每个快照
+.\.venv\Scripts\agent.exe replay <run_id> --step 5  # 拨回第 5 步重跑
+```
+
+`history` 直接读 checkpoint 库，**不需要模型**（所以没配 API key 也能看历史）。
+`replay` 把 `checkpoint_id` 塞进 config，LangGraph 会以那个快照为父节点**开一条新分支**：
+旧分支的 checkpoint 一个都不改。这就是「时间旅行」和「覆盖重跑」的区别——你能回到
+任意一步做另一种尝试，然后对比两条分支。
+
+顺带接上了 LangGraph 原生的进度流：`nodes.py` 里用 `get_stream_writer()` 发
+`budget.updated` / `budget.exhausted`，`translate.py` 消费 `stream_mode="custom"`。
+没开 custom 流时 `get_stream_writer()` 是空写，不影响普通 `ainvoke`——所以同一份节点
+代码既能给 CLI 流式用，也能在子图里被 `ainvoke` 调。
+
 ## 测试（不需要 API key）
 
 ```powershell
@@ -153,9 +170,9 @@ server/tools/ask.py      ask_user：在工具里 interrupt()，停下来等人�
 server/events.py         领域事件协议：Event(seq) + EventBus + JSONL sink
 server/stream/translate.py  LangGraph 流 → 领域事件（唯一 import 框架流形状的地方）
 server/obs.py            消息序列化 + NullLogger
-server/store/checkpoints.py  AsyncSqliteSaver 开关 + 从快照读 workspace
+server/store/checkpoints.py  AsyncSqliteSaver 开关 + 从快照读 workspace + 列历史
 cli/render.py            事件 → 终端渲染（不认识 LangGraph）
-cli/main.py              M0/M1 交互面（run / resume）
+cli/main.py              M0-M5 交互面（run / fanout / team / resume / history / replay）
 ```
 
 **事件流是 M0 就已经拆开的**：CLI 只消费 `Event`，`astream` 的返回值整段丢给
@@ -188,6 +205,8 @@ SSE 的 `Last-Event-ID` 断线补发需要它。写/改文件会额外产出 `ar
 | 子图 subgraph | M4 | `team.py` 的 `worker_graph`（`build_agent` 编译）+ 在 `worker()` 里 `ainvoke` |
 | supervisor 编排 | M4 | `team.py` 的 `supervisor`：一个节点按 `results` 是否为空切换「派活 / 评审」 |
 | reflection 回环 | M4 | `team.py` 的 revise 分支（带着 feedback 再派一轮，`max_rounds` 兜底） |
+| `stream_mode="custom"` | M5 | `nodes.py` 的 `get_stream_writer()` + `translate.py` 的 `_on_custom` |
+| `get_state_history` 时间旅行 | M5 | `store/checkpoints.py` 的 `list_history` + `agent replay`（`checkpoint_id` 进 config 开新分支） |
 
 **刻意没做**：没用 `create_agent` / `create_react_agent`。高层封装会把循环藏起来，
 M2 学完 `interrupt()` 之后再回头看它们。

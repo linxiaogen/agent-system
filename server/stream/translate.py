@@ -50,7 +50,17 @@ class Translator:
             self._on_message_chunk(payload)
         elif mode == "updates":
             self._on_update(payload)
-        # 其他 stream_mode（custom / values）当前不用，静默忽略
+        elif mode == "custom":
+            # 节点用 get_stream_writer() 主动发的领域事件：约定 payload 是
+            # {"type": "...", ...其余字段...}（DESIGN.md §5）
+            self._on_custom(payload)
+        # 其他 stream_mode（values / debug）当前不用，静默忽略
+
+    def _on_custom(self, payload: Any) -> None:
+        if not isinstance(payload, dict):
+            return
+        data = {key: value for key, value in payload.items() if key != "type"}
+        self.bus.emit(str(payload.get("type") or "custom"), **data)
 
     # ------------------------------------------------------------------ #
     # messages：模型 token 增量
