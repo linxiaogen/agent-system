@@ -1,0 +1,85 @@
+{
+  "docs": {
+    "d85a98083e02bc669410b97a456277ae1ef40825f7da2ce4520a31b6dea6323e": "# 打砖块规则手册\n\n## 1.1 单块砖的计分\n每击碎一块砖，加 10 分。\n连续两帧报告与同一块砖接触时，同一局内只计一次分。\n\n## 1.2 不同砖块的计分\n不同砖块分别计分。依次击碎两块不同的砖，共得 20 分。\n\n## 2 挡板移动\n向左操作时挡板左移，向右操作时挡板右移。\n\n## 3 重新开局\n重新开始后，分数归零，已击碎的砖块记录清空。\n"
+  },
+  "examples": [
+    {
+      "search": {
+        "query_id": "example-1",
+        "question": "连续两帧碰到同一块砖，该得多少分？",
+        "revision": "d85a98083e02bc669410b97a456277ae1ef40825f7da2ce4520a31b6dea6323e",
+        "hits": [
+          {
+            "id": "1.1",
+            "title": "单块砖的计分",
+            "start": 3,
+            "end": 5,
+            "quote": "## 1.1 单块砖的计分\n每击碎一块砖，加 10 分。\n连续两帧报告与同一块砖接触时，同一局内只计一次分。",
+            "check_id": "same-brick",
+            "score": 8.214
+          },
+          {
+            "id": "1.2",
+            "title": "不同砖块的计分",
+            "start": 7,
+            "end": 8,
+            "quote": "## 1.2 不同砖块的计分\n不同砖块分别计分。依次击碎两块不同的砖，共得 20 分。",
+            "check_id": "distinct",
+            "score": 1.435
+          }
+        ]
+      },
+      "answer": {
+        "citations": [
+          "1.1"
+        ],
+        "partial": false
+      }
+    },
+    {
+      "search": {
+        "query_id": "example-2",
+        "question": "两块不同的砖一共得多少分？",
+        "revision": "d85a98083e02bc669410b97a456277ae1ef40825f7da2ce4520a31b6dea6323e",
+        "hits": [
+          {
+            "id": "1.2",
+            "title": "不同砖块的计分",
+            "start": 7,
+            "end": 8,
+            "quote": "## 1.2 不同砖块的计分\n不同砖块分别计分。依次击碎两块不同的砖，共得 20 分。",
+            "check_id": "distinct",
+            "score": 8.093
+          },
+          {
+            "id": "1.1",
+            "title": "单块砖的计分",
+            "start": 3,
+            "end": 5,
+            "quote": "## 1.1 单块砖的计分\n每击碎一块砖，加 10 分。\n连续两帧报告与同一块砖接触时，同一局内只计一次分。",
+            "check_id": "same-brick",
+            "score": 1.078
+          }
+        ]
+      },
+      "answer": {
+        "citations": [
+          "1.2"
+        ],
+        "partial": false
+      }
+    },
+    {
+      "search": {
+        "query_id": "example-3",
+        "question": "穿透球有分数倍率吗？",
+        "revision": "d85a98083e02bc669410b97a456277ae1ef40825f7da2ce4520a31b6dea6323e",
+        "hits": []
+      },
+      "answer": {
+        "citations": [],
+        "partial": false
+      }
+    }
+  ]
+}

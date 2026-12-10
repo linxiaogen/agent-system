@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Agent Studio · 作品首版设计</title>
+  <style>
+    :root { color-scheme:light; --paper:#f5f4ef; --ink:#162d31; --muted:#516362; --line:#c9cfca; --accent:#0a6553; --night:#12292e; --pale:#d9f2e2; }
+    * { box-sizing:border-box }
+    html { scroll-behavior:smooth }
+    body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.65 "Inter","Microsoft YaHei",sans-serif }
+    main,header,footer { width:min(1120px,calc(100% - 56px)); margin:auto }
+    header,footer { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:18px 0; color:var(--muted); font-size:14px }
+    header { border-bottom:1px solid var(--line) }
+    nav { display:flex; gap:18px; flex-wrap:wrap }
+    a { color:var(--accent); text-underline-offset:4px }
+    a:hover { text-decoration-thickness:2px }
+    h1,h2,h3,p,figure { margin:0 }
+    h1 { font-size:clamp(42px,7vw,78px); letter-spacing:-.065em; line-height:1.05; margin-bottom:15px }
+    h2 { font-size:clamp(24px,3vw,34px); letter-spacing:-.04em; line-height:1.25; margin-bottom:16px }
+    h3 { font-size:18px; line-height:1.4; margin-bottom:7px }
+    .intro { padding:36px 0 22px }
+    .intro p { max-width:780px; font-size:18px; color:var(--muted) }
+    section { scroll-margin-top:16px }
+    .chapter { border-top:1px solid var(--line); padding:30px 0 32px }
+    .duo { display:grid; grid-template-columns:1fr 1fr; gap:28px }
+    .rows { display:grid; gap:16px }
+    .row { display:grid; grid-template-columns:minmax(120px, .6fr) 2.6fr; gap:24px; border-top:1px solid var(--line); padding-top:14px }
+    .row h3 { margin:2px 0 }
+    .fine,figcaption { color:var(--muted); font-size:14px }
+    .fine { margin-top:12px }
+    .mock { color:#e7f1ed; background:var(--night); border-radius:14px; overflow:hidden }
+    .chrome,.stagehead { display:flex; justify-content:space-between; gap:12px; align-items:center; flex-wrap:wrap }
+    .chrome { padding:12px 20px; border-bottom:1px solid #3e5457; font-size:14px; color:#bfd6cf }
+    .workbench { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(285px,1fr) }
+    .stage,.inspector { padding:20px }
+    .stage { border-right:1px solid #3e5457 }
+    .stagehead { margin-bottom:10px }
+    .stagehead h3,.inspector h3 { margin:0 }
+    .version { color:#b8dccb; font:14px/1.5 "IBM Plex Mono",Consolas,monospace }
+    .board { height:196px; position:relative; overflow:hidden; border:1px solid #526a70; border-radius:7px; background:#0d2029 }
+    .score { position:absolute; right:14px; top:7px; color:#d7e3df; font:14px/1.5 Consolas,monospace }
+    .bricks { position:absolute; inset:39px 9% auto; display:grid; grid-template-columns:repeat(7,1fr); gap:5px }
+    .bricks i { height:11px; border-radius:2px; background:#e6ac88 }
+    .bricks i:nth-child(n+8) { background:#92c0cb }
+    .bricks i:nth-child(n+15) { background:#9fd3ad }
+    .bricks i.hit { visibility:hidden }
+    .ball,.paddle { position:absolute; background:#f0edc7; border-radius:10px }
+    .ball { width:8px; height:8px; top:64%; left:48% }
+    .paddle { width:20%; height:7px; bottom:12%; left:34%; background:#a9dec9 }
+    .step-list { margin:12px 0; display:flex; flex-wrap:wrap; gap:6px }
+    button { font:inherit; cursor:pointer; border:1px solid #536a6b; border-radius:6px; background:transparent; color:#ecf3ef; padding:6px 10px; font-size:14px; min-height:38px }
+    button[aria-pressed=true] { background:var(--pale); color:#14382e; border-color:var(--pale); font-weight:700 }
+    button:hover { border-color:#d9f2e2 }
+    :focus-visible { outline:3px solid #cc8237; outline-offset:3px }
+    .inspection { padding:12px; background:#1c363b; border-radius:6px; min-height:110px }
+    .inspection strong { color:#d6eddb }
+    .inspection p,.preview-note { font-size:14px; color:#d3dfda }
+    .preview-note { margin-top:8px }
+    figcaption { padding:8px 1px 22px }
+    code { font: .94em "IBM Plex Mono",Consolas,monospace; overflow-wrap:anywhere }
+    .flow { background:#e3ece5; border-left:4px solid var(--accent); padding:14px 18px; margin:14px 0 }
+    ul,ol { padding-left:1.35em; margin:8px 0 }
+    li + li { margin-top:7px }
+    details { border-top:1px solid var(--line); padding:12px 0 }
+    summary { cursor:pointer; font-weight:650; color:var(--accent) }
+    details > p { margin:8px 0 }
+    footer { border-top:1px solid var(--line) }
+    @media(max-width:760px) {
+      main,header,footer { width:calc(100% - 32px) }
+      .workbench,.duo,.row { grid-template-columns:1fr }
+      .row,.duo { gap:8px }
+      .duo article + article { margin-top:12px }
+      .stage,.inspector { padding:14px }
+      .stage { border-right:0; border-bottom:1px solid #3e5457 }
+      .intro { padding-top:26px }
+      .board { height:172px }
+    }
+    @media(prefers-reduced-motion:reduce) { html { scroll-behavior:auto } }
+    @media print { body { background:white } nav { display:none } .chapter,.mock { break-inside:avoid } }
+  </style>
+</head>
+<body>
+  <header>
+    <span>作品设计稿 · 2026.12.10 · 基线 <code>0bfdd73</code></span>
+    <nav aria-label="章节"><a href="#experience">界面</a><a href="#runtime">执行与版本</a><a href="#context">上下文</a><a href="#release">验收</a></nav>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="title">
+      <h1 id="title">Agent Studio</h1>
+      <p>一个可以亲手验收的工程 Agent 工作台。访客试玩打砖块，发现一块砖加了两次分，再跟着一次修复找到原因，最后用同一次碰撞检验修改。</p>
+    </section>
+    <figure id="experience">
+      <div class="mock">
+        <div class="chrome"><strong>打砖块 / 修复重复计分</strong><span>工作台设计示意 · 模拟数据</span></div>
+        <div class="workbench">
+          <div class="stage">
+            <div class="stagehead"><h3>作品预览</h3><span id="version" class="version">v0 · 初始版本</span></div>
+            <div class="board" role="img" aria-label="打砖块示意图，一块砖已消失">
+              <div class="score">SCORE <b id="score">0020</b></div>
+              <div class="bricks" aria-hidden="true">
+                <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                <i></i><i></i><i class="hit"></i><i></i><i></i><i></i><i></i>
+              </div>
+              <div class="ball"></div><div class="paddle"></div>
+            </div>
+            <p id="observation" class="preview-note">一次碰撞后得分 20，游戏规则规定每块砖为 10 分。</p>
+          </div>
+          <div class="inspector">
+            <h3>执行步骤</h3>
+            <div class="step-list" role="group" aria-label="选择步骤以查看对应作品和证据">
+              <button type="button" data-step="reproduce" aria-pressed="true">复现问题</button>
+              <button type="button" data-step="edit" aria-pressed="false">修改代码</button>
+              <button type="button" data-step="verify" aria-pressed="false">独立验收</button>
+            </div>
+            <div class="inspection" aria-live="polite" aria-atomic="true"><strong id="evidence-title">失败断言</strong><p id="evidence">固定输入：球连续两帧接触同一块砖。期望 10 分，观察到 20 分。</p></div>
+          </div>
+        </div>
+      </div>
+      <figcaption>点击三个步骤，观察左侧版本、计分和右侧证据如何一起变化。此处数值用于评审交互。正式案例将使用真实运行产物。</figcaption>
+    </figure>
+    <section class="chapter">
+      <h2>从第一次打开到亲手验证</h2>
+      <div class="rows">
+        <div class="row"><h3>作品首页</h3><p>默认打开精选案例。中央直接放游戏，附键盘、触屏操作提示和「复现一次碰撞」，让第一次玩的人也能稳定触发问题。主操作是「看这次修复」。本机配置模型后增加「在新副本中修复」。计算器作为第二入口，适合快速查看一次红测到绿测的过程。</p></div>
+        <div class="row"><h3>运行工作台</h3><p>桌面左侧约六成留给作品，右侧为可选中的步骤，历史记录按需展开。点工具调用看输入与输出，点文件修改看相对上一版的差异，点模型调用看本轮上下文。运行中默认跟随最新步骤；用户翻回旧步骤时固定当前选择，提供「回到最新」。窄屏优先显示作品，证据紧随所选步骤。</p></div>
+        <div class="row"><h3>回放与继续</h3><p>免密钥访客可播放、暂停、单步和比较修改前后，并用同一个碰撞输入试玩两个版本。结束后展示独立验收结果。本机实时运行还可继续提要求，例如「加一个重新开始按钮，同时保留键盘操作」。任务进行中、等用户回答、等待审批、已结束、验证失败分别显示对应动作。</p></div>
+      </div>
+      <p class="fine">中断处理：网络重连后按事件序号补齐。预览构建失败时标明失败版本，并明确标注上一次可看的版本。模型结束、作品可预览、独立验收通过分别显示。键盘能切换步骤，状态都有文字说明。</p>
+    </section>
+    <section class="chapter" id="runtime">
+      <h2>一次修改怎样变成可回看的作品</h2>
+      <p>沿用 React 工作台、FastAPI、CLI 子进程和 LangGraph 单 Agent 循环。SQLite checkpoint 保存对话与图状态，JSONL/SSE 继续记录执行经过。给作品增加一个较小的版本存储，将预览、差异和断言绑定到同一份文件内容。</p>
+      <p class="flow"><strong>一次运行</strong>　复制案例初始版本 → 复现失败 → 执行一轮工具 → 冻结作品文件 → 生成预览 → 在冻结版本上运行独立验收 → 发布步骤证据。</p>
+      <div class="duo">
+        <article><h3>版本与事件怎么关联</h3>
+          <p>每个 run 使用独立目录，初始版本也留档。在一批工具执行完成、工作区静止时，对案例文件清单取快照，包含新增、修改与删除。这样命令产生的变更和一轮里的多个文件都能被捕获。按内容指纹去重，先完整写入快照再发布引用。</p>
+          <p class="fine">建议新增 <code>workspace.version</code> 事件，携带版本、父版本和关联工具调用 ID；<code>verification.finished</code> 携带版本、用例集版本及逐项结果。已有 <code>run_id + seq</code> 负责排序。保留旧事件格式，历史 run 缺版本时仍可看原时间线。</p></article>
+        <article><h3>回放与重跑各用什么数据</h3>
+          <p>精选回放是一份可独立读取的案例包，内含经过筛选的事件、快照、预览、验收结果和案例版本。播放一步只读已有材料。实时重跑从独立副本启动，新的结果有自己的 run ID。后续支持从历史步骤分叉时，同时绑定 checkpoint 与文件版本，仅对已保存的稳定步骤开放该操作。</p>
+          <p class="fine">首版采用可离线运行的静态小游戏。公开页面只读取精选包，预览置于隔离的 iframe。本机受控演示复用 CLI。若将来开放访客现场执行，再增加每次运行独立的受限环境和资源配额。</p></article>
+      </div>
+      <p class="fine">代码切入点：<a href="../server/graph/build.py">主图工具节点</a> · <a href="../server/stream/translate.py">工具事件与 diff</a> · <a href="../server/store/checkpoints.py">checkpoint</a> · <a href="../web/src/blocks.ts">时间线转换</a> · <a href="../web/src/App.tsx">工作台</a>。</p>
+    </section>
+    <section class="chapter" id="context">
+      <h2>让每次模型调用都能解释</h2>
+      <div class="rows">
+        <div class="row"><h3>首版 · 上下文压缩</h3><div><p>现有实现会发送整段消息历史，大文件的工具输出会截断。先给读取工具增加行范围；在每次调用前按模型窗口估算输入，计入工具定义并预留输出空间。保护系统指令、用户目标与约束、最近失败、当前文件版本以及成对的工具调用和响应。优先去除重复内容，将旧日志压缩成短记录和可回读引用。必要内容仍放不下时，提示缩小任务范围。</p>
+          <p class="fine">面板显示本轮纳入哪些信息、压缩原因和来源版本，区分估算输入、平台实际用量与累计预算。保留原证据用于回读，展示公开案例时仅导出经筛选的摘要。验收用长对话追问“加触屏操作”，同时检查早期要求的键盘操作仍然可用。<a href="../server/graph/nodes.py">模型输入</a> · <a href="../server/tools/fs.py">文件工具</a>。</p></div></div>
+        <div class="row"><h3>第二阶段 · 项目检索</h3><p>收录玩法说明、变更记录和历史问题。用“穿透球连续碰同一块砖怎么算分”作样题。按项目版本检索，返回原文、位置和版本，再读取代码与测试。先比较直接读文件与全文检索的命中和用量；同义问法经常漏检时再实验语义检索。资料缺失的题也纳入评测，正确行为是指出证据缺口。</p></div>
+        <div class="row"><h3>后续 · 项目记忆</h3><p>由用户将“新玩法要支持触屏”保存为项目约定。跨会话读取时显示来源，允许修改、停用、删除。验收用同一项目的新会话和另一个项目各跑一次，检查只在对应项目引用。将来需要多人使用时再引入用户归属。</p></div>
+      </div>
+    </section>
+    <section class="chapter" id="release">
+      <h2>交付顺序与通过条件</h2>
+      <div class="rows">
+        <div class="row"><h3>先打通一场修复</h3><p>固定初始游戏、碰撞输入和验收程序。先在初始版本得到“期望 10，实际 20”，再录制一次真实修复。由独立于 Agent 可写目录的验收程序检查每砖只计一次、不同砖分别计分、键盘可用、重新开始清零。测试针对游戏行为取值。保留实际失败和通过记录。</p></div>
+        <div class="row"><h3>交付免密钥首版</h3><p>首次打开即能试玩和看修复。切换任意步骤，预览、diff、测试结果都指向当时版本。刷新、重连和窄屏可操作。禁用模型凭据仍可完成全程回放。本机实时运行可在新目录复现起点，模型或测试失败有对应证据。</p></div>
+        <div class="row"><h3>验证压缩的取舍</h3><p>用固定项目、模型与任务，比较全历史和压缩两种策略。用例至少覆盖长日志、同一文件反复修改、工具出错和早期约束。每组重复运行，记录实际输入 token、耗时、独立验收通过次数和约束遗漏次数。用逐案结果解释取舍，保留回归样例。</p></div>
+        <div class="row"><h3>有证据再扩展</h3><p>将项目检索、项目约定依次做成单独可验收的功能。已有 fanout 与 team 可继续从原入口体验。后续若展示多 Agent 对照，让它们分析同一份项目，比较证据与用量；修改和独立验收仍由能写入的运行模式承担。</p></div>
+      </div>
+    </section>
+    <section class="chapter">
+      <h2>三分钟面试演示</h2>
+      <ol>
+        <li><strong>前 30 秒</strong>　请面试官点一次碰撞复现，看预期得分与实际得分，再打开那次修复。</li>
+        <li><strong>接下来 90 秒</strong>　选中修改步骤看差异，展开模型调用看其引用了哪个文件版本。切到修复版重复同一次碰撞，查看独立验收。</li>
+        <li><strong>最后一分钟</strong>　展示一次压缩前后的真实对照，以及其中最容易丢掉的约束。面试官提出新需求时，在本机副本继续；直播遇到失败时展开失败证据，也可切回已标记的预录案例。</li>
+      </ol>
+      <details><summary>核对设计基线与已有能力</summary><p>已同步本地 main 和 origin/main 至 <code>0bfdd73ef8660df1b75d28e3161e28fff786f166</code>。已有工程 Agent、审批与反问、SQLite 恢复、事件回放、文件 diff 和只读 team worker 的内部工具展示。当前仓库的示例是计算器。本文的小游戏、版本预览、上下文面板、独立验收、检索与跨会话约定均为拟议功能。</p><p><a href="../README.md">仓库说明</a> · <a href="../DESIGN.md">现有架构与实现偏差</a> · <a href="../examples/buggy_calc/test_calculator.py">计算器用例</a></p></details>
+    </section>
+  </main>
+  <footer><span>Agent Studio · 产品与技术设计</span><a href="#title">回到开头 ↑</a></footer>
+  <script>
+    const steps = {
+      reproduce: {
+        version: "v0 · 初始版本", score: "0020",
+        observation: "一次碰撞后得分 20，游戏规则规定每块砖为 10 分。",
+        title: "失败断言", evidence: "固定输入：球连续两帧接触同一块砖。期望 10 分，观察到 20 分。"
+      },
+      edit: {
+        version: "v1 · 修改后", score: "0010",
+        observation: "修改后以相同输入重放，预览显示 10 分。这个步骤尚待独立验收。",
+        title: "计分逻辑的修改", evidence: "旧版在每次检测到碰撞时加分。v1 在砖块首次从存在变为消失时加分。"
+      },
+      verify: {
+        version: "v1 · 已验收", score: "0010",
+        observation: "固定输入得到 10 分。验收程序与上一步预览使用同一份 v1 文件。",
+        title: "独立验收通过", evidence: "同砖连续碰撞只计一次、不同砖分别计分、键盘操作、重新开始清零，四项用例通过。"
+      }
+    };
+    const buttons = Array.from(document.querySelectorAll("[data-step]"));
+    for (const button of buttons) {
+      button.addEventListener("click", () => {
+        const step = steps[button.dataset.step];
+        document.getElementById("version").textContent = step.version;
+        document.getElementById("score").textContent = step.score;
+        document.getElementById("observation").textContent = step.observation;
+        document.getElementById("evidence-title").textContent = step.title;
+        document.getElementById("evidence").textContent = step.evidence;
+        for (const option of buttons) {
+          option.setAttribute("aria-pressed", String(option === button));
+        }
+      });
+    }
+  </script>
+</body>
+</html>

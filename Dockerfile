@@ -27,6 +27,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# The independent game verifier runs the frozen JavaScript rules in a bounded process.
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/*
+
 COPY pyproject.toml README.md ./
 COPY cli ./cli
 COPY server ./server

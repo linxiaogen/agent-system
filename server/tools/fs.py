@@ -32,7 +32,7 @@ _IGNORED_DIRS = {
     ".pytest_cache", ".mypy_cache", "dist", "build", ".idea", ".vscode",
     # 本项目的脚手架：临时区与运行产物。列目录时混进来会把「这个项目有多少文件」
     # 回答成 200+（真机踩过）。用 AGENT_IGNORE_DIRS=a,b 可以按项目追加。
-    ".tmp", "data",
+    ".tmp", "data", ".studio-work",
 }
 
 #: 额外忽略的目录，逗号分隔。适合各项目自己补（比如 "cache,out"）
@@ -96,11 +96,13 @@ def build_fs_tools(workspace: str, *, readonly: bool = False) -> list[BaseTool]:
         return ok("\n".join(lines), start, path=path, count=len(lines))
 
     @tool(response_format="content_and_artifact")
-    def read_file(path: str):
+    def read_file(path: str, start_line: int = 1, end_line: int | None = None):
         """读取一个文本文件。内容过长会截断，需要更多内容就分段读。
 
         Args:
             path: 相对工作区的文件路径。
+            start_line: 起始行号，从 1 开始。
+            end_line: 含末行的行号，省略时读到结尾。
         """
         start = time.perf_counter()
         try:
@@ -115,8 +117,13 @@ def build_fs_tools(workspace: str, *, readonly: bool = False) -> list[BaseTool]:
             text = target.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             return fail(f"ERROR: 读取失败：{exc}", start, path=path)
+        if start_line < 1 or (end_line is not None and end_line < start_line):
+            return fail("ERROR: 行号范围无效", start, path=path)
+        selected = text if start_line == 1 and end_line is None else "".join(
+            text.splitlines(keepends=True)[start_line - 1:end_line]
+        )
         return ok(
-            truncate(text),
+            truncate(selected),
             start,
             path=rel(root, target),
             bytes=len(text.encode("utf-8")),

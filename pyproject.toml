@@ -34,7 +34,8 @@ include = ["cli*", "server*"]
 
 [tool.setuptools.package-data]
 # 前端是静态文件，必须随包一起进 wheel/镜像
-"server.web" = ["static/*"]
+"server.web" = ["static/*", "static/assets/*"]
+"server.studio" = ["assets/*.js", "assets/*.cjs", "assets/*.md"]
 
 [tool.pytest.ini_options]
 # 临时目录固定在仓库内（.tmp/ 已 ignore）：Windows 上 Python 进程可能写不了

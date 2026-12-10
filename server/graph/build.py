@@ -9,10 +9,12 @@ from __future__ import annotations
 from typing import Any
 
 from langchain_core.tools import BaseTool
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from server.graph.nodes import SYSTEM_PROMPT, make_call_model, make_human_gate
+from server.graph.context import estimate
 from server.graph.routes import route_after_agent, route_after_gate
 from server.graph.state import AgentState
 from server.obs import NullLogger
@@ -27,6 +29,7 @@ def build_agent(
     logger: Any | None = None,
     interrupt_before: list[str] | None = None,
     interrupt_after: list[str] | None = None,
+    before_model: Any | None = None,
 ):
     """装配并编译 agent 图。
 
@@ -45,8 +48,10 @@ def build_agent(
     bound_model = model.bind_tools(tools) if (tools and hasattr(model, "bind_tools")) else model
 
     builder = StateGraph(AgentState)
-    builder.add_node("agent", make_call_model(model=bound_model, logger=logger,
-                                             system_prompt=system_prompt))
+    builder.add_node("agent", make_call_model(
+        model=bound_model, logger=logger, system_prompt=system_prompt, before_model=before_model,
+        schema_tokens=estimate([convert_to_openai_tool(tool) for tool in tools]),
+    ))
     builder.add_node("tools", ToolNode(tools, handle_tool_errors=True))
     # M2：危险调用先过这道闸；interrupt() 在节点里挂起，等人
     builder.add_node("gate", make_human_gate(logger=logger))
