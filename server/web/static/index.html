@@ -79,6 +79,9 @@
              font: 12px ui-monospace, Consolas, monospace; }
   .md pre.code { background: #0b0e12; padding: 8px; border-radius: 6px; overflow: auto;
                  font: 12px ui-monospace, Consolas, monospace; }
+  .md-table { border-collapse: collapse; margin: 6px 0; font-size: 13px; }
+  .md-table th, .md-table td { border: 1px solid var(--line); padding: 3px 10px; text-align: left; }
+  .md-table th { background: #1b222b; color: var(--text); font-weight: 600; }
   .card.tool .out, .card.summary .out { font-family: ui-monospace, Consolas, monospace; }
   .card .name { color: var(--cyan); font-weight: 600; }
   .card .dur { color: var(--dim); font-size: 11px; float: right; }
@@ -153,28 +156,51 @@ const preview = (value, limit) => {
 };
 
 // 极简 Markdown：先转义，再只插入自己的标签，所以不会有 XSS。
-// 只处理标题 / 粗体 / 行内代码 / 列表 / 代码块五种——够读懂结论就行。
+// 支持：标题 / 粗体 / 行内代码 / 列表 / 代码块 / 表格——模型写结论时最常用的几种。
 function mdToHtml(text) {
   const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const inline = (s) =>
     s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  const isTableRow = (line) => line.trim().startsWith("|") && line.trim().endsWith("|");
+  const isSeparator = (line) => /^\|[\s:\-|]+\|$/.test(line.trim());
+  const cells = (line) =>
+    line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
 
+  const lines = String(text || "").split("\n");
   const out = [];
-  const code = [];
-  let inCode = false;
+  let code = null;
 
-  for (const raw of String(text || "").split("\n")) {
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+
     if (raw.trim().startsWith("```")) {
-      if (inCode) {
+      if (code) {
         out.push('<pre class="code">' + escape(code.join("\n")) + "</pre>");
-        code.length = 0;
-        inCode = false;
+        code = null;
       } else {
-        inCode = true;
+        code = [];
       }
       continue;
     }
-    if (inCode) { code.push(raw); continue; }
+    if (code) { code.push(raw); continue; }
+
+    // 表格：| 表头 | ... | 后面跟一行 |---|---|
+    if (isTableRow(raw) && isSeparator(lines[i + 1] || "")) {
+      const header = cells(raw);
+      const rows = [];
+      i += 2;
+      while (i < lines.length && isTableRow(lines[i])) {
+        rows.push(cells(lines[i]));
+        i++;
+      }
+      i--;  // 外层 for 还会 i++，这里退回一格
+      const head = header.map((cell) => "<th>" + inline(escape(cell)) + "</th>").join("");
+      const body = rows
+        .map((row) => "<tr>" + row.map((cell) => "<td>" + inline(escape(cell)) + "</td>").join("") + "</tr>")
+        .join("");
+      out.push('<table class="md-table"><thead><tr>' + head + "</tr></thead><tbody>" + body + "</tbody></table>");
+      continue;
+    }
 
     const line = escape(raw);
     if (!line.trim()) { out.push('<div class="md-gap"></div>'); continue; }
@@ -190,7 +216,7 @@ function mdToHtml(text) {
 
     out.push("<div>" + inline(line) + "</div>");
   }
-  if (inCode && code.length) out.push('<pre class="code">' + escape(code.join("\n")) + "</pre>");
+  if (code) out.push('<pre class="code">' + escape(code.join("\n")) + "</pre>");
   return out.join("");
 }
 

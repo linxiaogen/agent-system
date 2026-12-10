@@ -30,7 +30,18 @@ from server.tools.base import (
 _IGNORED_DIRS = {
     ".git", "__pycache__", ".venv", "venv", "node_modules",
     ".pytest_cache", ".mypy_cache", "dist", "build", ".idea", ".vscode",
+    # 本项目的脚手架：临时区与运行产物。列目录时混进来会把「这个项目有多少文件」
+    # 回答成 200+（真机踩过）。用 AGENT_IGNORE_DIRS=a,b 可以按项目追加。
+    ".tmp", "data",
 }
+
+#: 额外忽略的目录，逗号分隔。适合各项目自己补（比如 "cache,out"）
+_EXTRA_IGNORED = {
+    name.strip()
+    for name in os.getenv("AGENT_IGNORE_DIRS", "").split(",")
+    if name.strip()
+}
+_IGNORED_DIRS |= _EXTRA_IGNORED
 
 
 def build_fs_tools(workspace: str) -> list[BaseTool]:

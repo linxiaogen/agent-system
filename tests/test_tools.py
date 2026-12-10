@@ -62,6 +62,25 @@ def test_write_file_creates_parents(workspace: Path) -> None:
     assert (workspace / "deep" / "nested" / "x.txt").read_text(encoding="utf-8") == "v"
 
 
+def test_list_files_skips_scratch_dirs(tmp_path: Path) -> None:
+    """`.tmp` / `data` 这类脚手架目录不该混进目录列表。
+
+    真机事故：agent 数「这个项目有多少个文件」，把 .tmp 下的测试产物和 data 里的
+    300 个日志也数进去，答成了 204 个。
+    """
+    workspace = tmp_path / "ws"
+    (workspace / "src").mkdir(parents=True)
+    (workspace / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    for scratch in (".tmp", "data"):
+        (workspace / scratch).mkdir()
+        (workspace / scratch / "junk.txt").write_text("noise\n", encoding="utf-8")
+
+    listing = _by_name(build_default_tools(str(workspace)), "list_files")
+    out = listing.invoke({"path": ".", "recursive": True})
+    assert "src/app.py" in out
+    assert "junk.txt" not in out, f".tmp/data 不该出现：{out}"
+
+
 def test_truncate_announces_cut() -> None:
     out = truncate("x" * 100, limit=10)
     assert out.startswith("x" * 10)

@@ -53,11 +53,23 @@ def test_policy_flags_dangerous_commands() -> None:
         "git push origin main",
         "curl https://example.com",
         "ssh host",
+        # 真机踩过：rm 失败后模型改用 python -c 删同样的文件，绕过了审批
+        'python -c "import os; os.remove(\'a.txt\')"',
+        "python3 -c \"import shutil; shutil.rmtree('build')\"",
+        "node -e \"require('fs').unlinkSync('a.txt')\"",
     ]
     for command in dangerous:
         assert approval_reason({"name": "run_command", "args": {"command": command}}), command
 
-    safe = ["python -m pytest -q", "ls", "git status", "python calculator.py"]
+    safe = [
+        "python -m pytest -q",
+        "ls",
+        "git status",
+        "python calculator.py",
+        # 只是读代码，没有执行删除：不能误拦
+        "grep -r 'os.remove' server/",
+        'python -c "print(1)"',
+    ]
     for command in safe:
         assert approval_reason({"name": "run_command", "args": {"command": command}}) is None, command
 

@@ -28,6 +28,13 @@ DANGEROUS_PATTERNS: list[tuple[str, str]] = [
         "删除文件或目录",
     ),
     (
+        # 真机踩过：rm 失败后模型改用 python -c os.remove 绕过审批。
+        # 只匹配"解释器 + 删除调用"同现的情况，避免 grep os.remove 被误拦。
+        r"(?s)\bpython\w*\s+-c\b.*\b(os\.(remove|unlink|rmdir)|shutil\.rmtree)\b"
+        r"|\bnode\s+-e\b.*\b(unlinkSync|unlink|rmSync|rmdirSync|rimraf)\b",
+        "用脚本解释器删除文件",
+    ),
+    (
         r"\bgit\s+(push|reset\s+--hard|checkout\s+--\s+\.)",
         "改写远端或丢弃本地改动",
     ),
