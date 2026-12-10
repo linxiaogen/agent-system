@@ -272,17 +272,6 @@ export interface Session {
   authenticated: boolean;
 }
 
-/** M5 的历史快照。字段照 server/store/checkpoints.py 的 list_history 来。 */
-export interface Snapshot {
-  index: number;
-  checkpoint_id: string | null;
-  step: number | null;
-  source: string | null;
-  ts: string | null;
-  messages: number;
-  results: number;
-}
-
 /** 终态：到了就不该再等事件了 */
 export function isTerminal(type: string): boolean {
   return type === "run.finished" || type === "run.failed" || type === "run.paused";

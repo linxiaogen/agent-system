@@ -173,7 +173,7 @@ npm run dev          # 开发模式：5173，/api 自动代理到 8000，支持�
 
 # 无头截图（用本机已装的 Chrome/Edge，不下载浏览器）
 npm run shot -- --login agent-demo --out ../.tmp/shots/app.png
-npm run shot -- --click "历史快照" --out ../.tmp/shots/history.png
+npm run shot -- --click "接着聊" --out ../.tmp/shots/chatin.png
 ```
 
 `npm run shot` 会把页面的 `console.error` / `pageerror` / 失败请求一起打出来，
@@ -185,8 +185,9 @@ npm run shot -- --click "历史快照" --out ../.tmp/shots/history.png
 
 三栏：run 列表 / 事件时间线 / 产物（写过的文件 + diff，可收起）。时间线里工具调用带耗时、
 写文件直接渲染 unified diff（`+`/`-` 上色）、审批和反问各有自己的卡片；
-底部是**发起新 run** 的输入框，选中的 run 已结束时上方会多一条「接着聊」——
-它复用同一个 thread，历史接着算。
+底部只有**一个输入框**，它显示什么由上下文决定：没选中任何 run 时是"发起新任务"
+（可挑 run / fanout / team 和工作区）；选中一条已结束的 `run` 时变成"接着聊"——
+复用同一个 thread，历史接着算。点右上角「＋ 新对话」或输入框旁的 ✕ 回到新任务。
 
 **默认只读；配了口令才可写。** 不配 `AGENT_WEB_PASSWORD` 时写接口整体关闭（403）：
 
@@ -294,7 +295,7 @@ web/                     前端源码：Vite + React + TS + Tailwind
   src/blocks.ts          事件流 → 时间线块（纯函数，好测）
   src/blocks.test.ts     16 条 vitest 用例
   src/components/        Timeline / ToolCard / ApprovalCard / AskCard /
-                         DiffView / ArtifactsPane / HistoryPanel / Composer…
+                         DiffView / ArtifactsPane / PlanCard / ContinueBox / Composer…
 Dockerfile               多阶段：Node 构建前端 → Python 运行时（非 root，单 worker）
 docker-compose.yml       app + 可选 Caddy
 Caddyfile                反代，SSE 关缓冲

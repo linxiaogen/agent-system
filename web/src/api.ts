@@ -1,4 +1,4 @@
-import type { RunMode, RunSummaryRow, Session, Snapshot } from "./types";
+import type { RunMode, RunSummaryRow, Session } from "./types";
 
 /** 出错时把后端的 detail 抛出来，方便直接显示 */
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -25,11 +25,6 @@ export const api = {
   runs: () => request<{ runs: RunSummaryRow[]; count: number }>("/api/runs"),
 
   run: (runId: string) => request<RunSummaryRow>(`/api/runs/${encodeURIComponent(runId)}`),
-
-  history: (runId: string) =>
-    request<{ run_id: string; snapshots: Snapshot[] }>(
-      `/api/runs/${encodeURIComponent(runId)}/history`,
-    ),
 
   create: (body: { task: string; workspace: string | null; mode: RunMode; n: number | null }) =>
     request<{ run_id: string; mode: string }>("/api/runs", {

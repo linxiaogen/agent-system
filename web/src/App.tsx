@@ -6,7 +6,6 @@ import type { Block } from "./blocks";
 import { ArtifactsPane } from "./components/ArtifactsPane";
 import { Composer } from "./components/Composer";
 import { ContinueBox } from "./components/ContinueBox";
-import { HistoryPanel } from "./components/HistoryPanel";
 import { LoginForm } from "./components/LoginForm";
 import { RunList } from "./components/RunList";
 import { StatusBar } from "./components/StatusBar";
@@ -22,7 +21,6 @@ export default function App() {
   const [current, setCurrent] = useState<RunSummaryRow | null>(null);
   const [nonce, setNonce] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
   // null = 跟随内容自动决定（有产物才显示），用户点过之后才变成显式开关
   const [artifactsOverride, setArtifactsOverride] = useState<boolean | null>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -255,7 +253,6 @@ export default function App() {
             artifactCount={artifacts.length}
             artifactsOpen={artifactsVisible}
             onCancel={() => void cancel()}
-            onHistory={() => setHistoryOpen(true)}
             onToggleArtifacts={() => setArtifactsOverride(!artifactsVisible)}
           />
 
@@ -291,13 +288,19 @@ export default function App() {
             )}
           </div>
 
-          {canContinue && <ContinueBox onSend={sendMessage} />}
-
-          <Composer
-            disabled={!session?.authenticated}
-            focusToken={composerFocus}
-            onCreate={create}
-          />
+          {canContinue && current ? (
+            <ContinueBox
+              runId={current.run_id}
+              onSend={sendMessage}
+              onExit={() => setCurrent(null)}
+            />
+          ) : (
+            <Composer
+              disabled={!session?.authenticated}
+              focusToken={composerFocus}
+              onCreate={create}
+            />
+          )}
 
           {/* 长任务滚上去看历史后，给一条回到底部的捷径（结论在最后） */}
           {!atBottom && timeline.blocks.length > 0 && (
@@ -314,10 +317,6 @@ export default function App() {
             >
               ↓ 跳到结尾
             </button>
-          )}
-
-          {historyOpen && current && (
-            <HistoryPanel runId={current.run_id} onClose={() => setHistoryOpen(false)} />
           )}
         </main>
       </div>

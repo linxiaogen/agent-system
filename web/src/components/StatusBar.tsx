@@ -10,7 +10,6 @@ interface Props {
   artifactCount: number;
   artifactsOpen: boolean;
   onCancel: () => void;
-  onHistory: () => void;
   onToggleArtifacts: () => void;
 }
 
@@ -27,7 +26,6 @@ export function StatusBar({
   artifactCount,
   artifactsOpen,
   onCancel,
-  onHistory,
   onToggleArtifacts,
 }: Props) {
   const live = run?.status === "running";
@@ -95,10 +93,6 @@ export function StatusBar({
           }
         >
           产物{artifactCount > 0 ? ` ${artifactCount}` : ""}
-        </button>
-
-        <button type="button" onClick={onHistory} className={buttonClass}>
-          历史快照
         </button>
 
         {live && (

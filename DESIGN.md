@@ -220,8 +220,12 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
 三栏：run 列表 / 事件时间线 / **产物**（写过的文件 + diff，可收起）。组件：
 `Timeline`、`ToolCard`（**可折叠**，输出超过 800 字符自动收起）、`ApprovalCard`、
 `AskCard`、`DiffView`、`Composer`、`StatusBar`、`RunList`、`LoginForm`、`Markdown`、
-`ArtifactsPane`、`HistoryPanel`（快照列表 + 可复制的 `agent replay` 命令）
+`ArtifactsPane`、`PlanCard`（拆任务/派活，可折叠）、`ContinueBox`（接着聊）
 ——都在 `web/src/components/`，一件一个文件。
+
+底部只有**一个输入框**：没选中 run 时是新建任务，选中一条已结束的 `run` 时变成
+"接着聊"（复用同一个 thread）。历史快照面板暂时下线——`GET /api/runs/{id}/history`
+和 `agent history` 都还在，需要时再挂回界面。
 
 承诺的三条，实现情况：
 
