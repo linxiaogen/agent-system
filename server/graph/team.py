@@ -165,10 +165,13 @@ def build_team_agent(
         logger.log("llm.response", step=step, message=text)
         return text
 
-    # 子图：一个完整的 agent⇄tools 循环，只给只读工具
+    # 子图：一个完整的 agent⇄tools 循环，但**只给只读工具**。
+    # 这里原本传的是 build_fs_tools(workspace)（含 write_file / edit_file），
+    # 和 prompt 里"你不能写文件"、文档里"只读"都是矛盾的——子图没有审批闸门，
+    # 模型一旦决定写就直接写了。用 readonly=True 把这条边界落到代码上。
     worker_graph = build_agent(
         model=model,
-        tools=build_fs_tools(workspace),
+        tools=build_fs_tools(workspace, readonly=True),
         system_prompt=WORKER_SYSTEM_PROMPT.replace("{max_steps}", str(max_worker_steps)),
         checkpointer=None,
         logger=logger,

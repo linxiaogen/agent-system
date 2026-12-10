@@ -261,7 +261,10 @@ START → supervisor ──Send×N──► worker[子图] ×N ──► supervi
 - `results != []` ⇒ 评审：够用就写 `summary` 收尾，不够就把 `review` 带上再派一轮
 
 worker 是**子图**（`build_agent` 编译出来的完整 agent⇄tools 循环，`ainvoke` 调用），
-只挂 `list_files` / `read_file` 两个只读工具——所以它能自己读源码，这是和 M3 的根本差别。
+只挂 `list_files` / `read_file` 两个只读工具（`build_fs_tools(workspace, readonly=True)`）
+——所以它能自己读源码，这是和 M3 的根本差别。**这条边界写在代码里**：早先直接传
+`build_fs_tools()`，四个工具全给了 worker，和 prompt 里"你不能写文件"矛盾；
+子图没有审批闸门，等于给了一张不受监督的写权限。`tests/test_team.py` 有用例盯着。
 
 ### 5.4 三种模式怎么选、怎么触发
 

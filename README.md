@@ -142,8 +142,13 @@ supervisor 一个节点两种角色，靠 `results` 是否为空区分：空 ⇒
 非空 ⇒ 评审，够用就写 summary，不够就带着 feedback 再派一轮。`max_rounds` 兜底，
 防止自我反省到天亮——到顶就强制收尾，并把「已到上限」写进结论。
 
-worker 只给**只读工具**（list_files / read_file）：它们是调研员，不是改代码的；
-执行类动作留给 `agent run`。这顺手也避开了在子图里弹审批的复杂度。
+worker 只给**只读工具**（`build_fs_tools(workspace, readonly=True)` → list_files / read_file）：
+它们是调研员，不是改代码的；执行类动作留给 `agent run`。这顺手也避开了在子图里弹审批的复杂度。
+
+这条边界落在代码里而不是 prompt 里，是修过一次 bug 之后定下来的：早先直接传
+`build_fs_tools()`（含 write_file / edit_file），worker 手里其实**能写**，
+而 prompt 写着「你不能写文件」——子图没有审批闸门，模型一旦决定写就直接写了。
+现在 `tests/test_team.py` 有一条用例盯着它。
 
 **踩过的坑**：worker 的步数预算必须写进 system prompt。早先没写，它会一路读完所有
 相关文件，然后在「该作答」的前一步被砍掉，只留下一句「已达到步数上限」当结论。

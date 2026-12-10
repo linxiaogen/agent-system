@@ -213,3 +213,30 @@ def test_normalise_assignments_falls_back() -> None:
     # 超过上限就截断
     many = {"assignments": [{"role": f"r{i}", "brief": f"b{i}"} for i in range(5)]}
     assert len(normalise_assignments(many, task="t", limit=2)) == 2
+
+
+def test_worker_only_gets_readonly_tools(tmp_path: Path, monkeypatch) -> None:
+    """worker 是调研员：只读，不给 write_file / edit_file。
+
+    这条边界必须落在**代码**上，不能只写在 prompt 里——子图没有审批闸门，
+    模型只要决定写就直接写了。之前 build_fs_tools 返回四个工具全给了 worker，
+    prompt 却写着"你不能写文件"，两边矛盾。
+    """
+    from server.tools.fs import build_fs_tools
+    import server.graph.team as team_module
+
+    seen: dict = {}
+    real = team_module.build_fs_tools
+
+    def spy(workspace, **kwargs):  # noqa: ANN001
+        seen.update(kwargs)
+        return real(workspace, **kwargs)
+
+    monkeypatch.setattr(team_module, "build_fs_tools", spy)
+    build_team_agent(model=TeamModel(), workspace=str(tmp_path))
+
+    assert seen.get("readonly") is True, "worker 子图必须用只读工具"
+
+    names = [tool.name for tool in build_fs_tools(str(tmp_path), readonly=True)]
+    assert names == ["list_files", "read_file"]
+    assert "write_file" not in names and "edit_file" not in names

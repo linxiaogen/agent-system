@@ -44,8 +44,13 @@ _EXTRA_IGNORED = {
 _IGNORED_DIRS |= _EXTRA_IGNORED
 
 
-def build_fs_tools(workspace: str) -> list[BaseTool]:
-    """为一棵工作目录构建文件工具。"""
+def build_fs_tools(workspace: str, *, readonly: bool = False) -> list[BaseTool]:
+    """为一棵工作目录构建文件工具。
+
+    ``readonly=True`` 时只返回 ``list_files`` / ``read_file``：team 模式的 worker
+    是**调研员**，只该看、不该改（子图里没有任何审批闸门，给了写能力就等于给了
+    一张不受监督的写权限）。
+    """
     root = Path(workspace).resolve()
 
     @tool(response_format="content_and_artifact")
@@ -208,5 +213,8 @@ def build_fs_tools(workspace: str) -> list[BaseTool]:
             kind="modified",
             diff=unified_diff(name, text, updated),
         )
+
+    if readonly:
+        return [list_files, read_file]
 
     return [list_files, read_file, write_file, edit_file]
