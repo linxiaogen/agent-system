@@ -43,9 +43,33 @@ class Handle:
     kind: str
     started_at: float
     proc: subprocess.Popen
+    #: 进程退出的时刻（惰性记录，用于回收 registry）
+    exited_at: float | None = None
 
 
 _PROCS: dict[str, Handle] = {}
+
+#: 子进程退出后再留这么久：日志可能还在 flush，办完就回收
+_PRUNE_GRACE_SECONDS = 30.0
+
+
+def _prune() -> None:
+    """回收已经退出的 handle。
+
+    ``_PROCS`` 以前只增不减：进程早就退出了，``is_known()`` 还一直说"这个 run
+    是 Web 起的"，于是查一个已经不存在的 run 会返回 200 "running"，
+    SSE 也会给它开绿灯然后空等。
+    """
+    now = time.monotonic()
+    for run_id, handle in list(_PROCS.items()):
+        if handle.proc.poll() is None:
+            handle.exited_at = None
+            continue
+        if handle.exited_at is None:
+            handle.exited_at = now
+            continue
+        if now - handle.exited_at > _PRUNE_GRACE_SECONDS:
+            _PROCS.pop(run_id, None)
 
 
 def workspace_root() -> Path:
@@ -144,10 +168,12 @@ def start_chat(run_id: str, text: str) -> Handle:
 
 
 def get(run_id: str) -> Handle | None:
+    _prune()
     return _PROCS.get(run_id)
 
 
 def is_running(run_id: str) -> bool:
+    _prune()
     handle = _PROCS.get(run_id)
     return bool(handle and handle.proc.poll() is None)
 
@@ -171,11 +197,17 @@ def wait(run_id: str, timeout: float = 3.0) -> bool:
 
 
 def is_known(run_id: str) -> bool:
-    """这个 run_id 是 Web 起过的吗？（用于刚起、日志还没落盘时也给 SSE 开绿灯）"""
+    """这个 run_id 是 Web 起过的吗？（用于刚起、日志还没落盘时也给 SSE 开绿灯）
+
+    进程退出超过 ``_PRUNE_GRACE_SECONDS`` 后就不算"知道"了——否则一个早就没了的
+    run 会被一直当成"正在启动"，查它返回 200 running 而不是 404。
+    """
+    _prune()
     return run_id in _PROCS
 
 
 def cancel(run_id: str) -> bool:
+    _prune()
     handle = _PROCS.get(run_id)
     if handle is None or handle.proc.poll() is not None:
         return False
