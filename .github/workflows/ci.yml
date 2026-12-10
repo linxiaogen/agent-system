@@ -32,7 +32,23 @@ jobs:
         run: pip install -e ".[dev,web]"
 
       - name: 单元与集成测试
-        run: python -m pytest -q
+        shell: bash
+        run: |
+          set +e
+          python -m pytest -q --tb=short > pytest.log 2>&1
+          status=$?
+          cat pytest.log
+          if [ "$status" -ne 0 ]; then
+            # 把失败摘要写成注解：仓库是公开的，但 Actions 日志要登录才能看，
+            # 注解可以通过 check-run API 匿名读到——排查时省一步登录。
+            grep -E "^(FAILED|ERROR)" pytest.log | head -20 | while IFS= read -r line; do
+              echo "::error title=pytest::$line"
+            done
+            tail -c 3000 pytest.log | tr -d '\r' | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error ::$line"
+            done
+          fi
+          exit "$status"
 
       - name: 回归基线（fixture 日志）
         run: python -m evals.cli --dir evals/fixtures
