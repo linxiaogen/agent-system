@@ -125,3 +125,28 @@ class ConsoleSink:
         line.append("💬 已回答", style="cyan")
         line.append(f"  {_preview(data.get('answer'), 120)}", style="dim")
         self.console.print(line)
+
+    # ------------------------------------------------------------------ #
+    # 扇出（M3）
+    # ------------------------------------------------------------------ #
+    def _on_fanout_planned(self, data: dict) -> None:
+        subtasks = data.get("subtasks") or []
+        line = Text("⤴ ")
+        line.append(f"拆成 {len(subtasks)} 路并发", style="cyan")
+        self.console.print(line)
+        for index, subtask in enumerate(subtasks, 1):
+            self.console.print(Text(f"   {index}. {subtask}", style="dim"))
+
+    def _on_worker_result(self, data: dict) -> None:
+        line = Text("  ")
+        line.append(f"├ [{data.get('index')}] ", style="dim")
+        line.append(_preview(data.get("subtask"), 40), style="cyan")
+        line.append(" → " + _preview(data.get("text"), 110), style="dim")
+        if data.get("duration_ms") is not None:
+            line.append(f"  {data['duration_ms']}ms", style="dim")
+        self.console.print(line)
+
+    def _on_fanout_joined(self, data: dict) -> None:
+        self.console.print(
+            Text(f"  └ 收齐 {data.get('count')} 路结论，汇总中…", style="dim")
+        )

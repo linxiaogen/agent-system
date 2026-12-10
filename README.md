@@ -2,8 +2,9 @@
 
 用 LangGraph 从零搭的 agent，CLI + Web（Web 在 M1 之后加入）。设计见 [DESIGN.md](DESIGN.md)。
 
-**当前进度：M2** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
-持久化：进程被杀也能接着跑）之上，加了**人机暂停**：危险操作审批 + agent 主动反问。
+**当前进度：M3** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
+持久化：进程被杀也能接着跑）、M2（人机暂停：危险操作审批 + agent 反问）之上，
+加了 **`Send` 扇出**：一个任务拆 N 路并发，reducer 合并后汇总。
 
 ---
 
@@ -69,6 +70,30 @@ agent resume <run_id> --answer "..."   # 回答 agent 用 ask_user 提的问题
 拒绝时命令**不执行**，而是回一条 `ERROR: 用户拒绝...` 给模型让它重规划。
 拿不准的回答（空、乱码、`None`）一律按**拒绝**处理——安全默认。
 
+## 一个任务拆 N 路并发（M3）
+
+```powershell
+# 三路并发评审，最后汇总
+.\.venv\Scripts\agent.exe fanout "从架构、可测试性、可观测性三个角度评审这个设计" -w . -n 3
+```
+
+```
+START → planner ──Send×N──► worker × N ──► reduce → END
+```
+
+| 概念 | 管什么 | 在哪 |
+|---|---|---|
+| `Send` | 把一个节点**实例化 N 份**，每份带自己的输入（map） | `fanout.py` 的 `planner` 返回值 |
+| reducer | `Annotated[list, operator.add]` 把 N 份结果拼起来（reduce） | `FanoutState.findings` |
+| `Command(goto=...)` | 跑完才知道发几路、发给谁，所以动态路由而不是画死条件边 | `planner` |
+
+三路之间互不阻塞，全部到齐 reduce 才跑——这是 LangGraph 的超步（super-step）语义。
+
+**已知边界**：M3 的 worker 是**叶子节点**（一次模型调用、没有工具），只能基于
+planner 传下去的《工作区材料》（文件树 + README / DESIGN / pyproject 节选）推理。
+要让它自己读代码、跑命令，得等 M4 把 worker 换成**子图**。所以 `fanout` 适合
+「基于文档的多角度评审」，不适合「必须翻代码才能回答」的任务——那种用 `agent run`。
+
 ## 测试（不需要 API key）
 
 ```powershell
@@ -86,6 +111,7 @@ server/graph/state.py    AgentState：messages 用 add_messages，其他字段�
 server/graph/nodes.py    agent 节点（调模型 + 记日志 + 预算）
 server/graph/routes.py   条件边：有 tool_calls → tools，否则 → END
 server/graph/build.py    唯一知道"图长什么样"的地方
+server/graph/fanout.py   M3 的扇出图：planner → Send×N → worker×N → reduce
 server/graph/policy.py   审批策略：哪些命令必须先问人
 server/tools/base.py     路径沙箱 / 输出裁剪 / unified diff
 server/tools/fs.py       list / read / write / edit，全部经过路径沙箱
@@ -123,6 +149,9 @@ SSE 的 `Last-Event-ID` 断线补发需要它。写/改文件会额外产出 `ar
 | `interrupt()` 挂起 | M2 | `nodes.py` 的 `make_human_gate`、`tools/ask.py` 的 `ask_user` |
 | `Command(resume=...)` | M2 | `cli/main.py` 的 `_resume`：挂了才用 Command，否则仍传 `None` |
 | 条件边分叉到 gate | M2 | `routes.py` 的 `route_after_agent` / `route_after_gate` |
+| `Send` 扇出（map） | M3 | `fanout.py` 的 `planner`：`Command(goto=[Send(...), ...])` |
+| reducer 合并（reduce） | M3 | `FanoutState.findings` 上的 `Annotated[list, operator.add]` |
+| 并行 tool calls | M3 | `ToolNode` 对一条消息里的多个调用并发执行（`test_fanout.py` 用墙钟时间验证） |
 
 **刻意没做**：没用 `create_agent` / `create_react_agent`。高层封装会把循环藏起来，
 M2 学完 `interrupt()` 之后再回头看它们。

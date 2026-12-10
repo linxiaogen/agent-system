@@ -26,6 +26,7 @@ from rich.panel import Panel
 from cli.render import ConsoleSink
 from server.events import EventBus, JsonlEventSink
 from server.graph.build import build_agent
+from server.graph.fanout import build_fanout_agent
 from server.graph.state import initial_state
 from server.obs import new_run_id
 from server.store.checkpoints import DEFAULT_DB, open_checkpointer, read_state, thread_config
@@ -378,6 +379,79 @@ async def _resume(
     }
 
 
+async def _fanout(
+    task: str,
+    workspace: Path,
+    n: int,
+    model,
+    *,
+    db_path: str | Path | None = None,
+) -> dict:
+    """把一个任务拆成 N 路并发（Send + reducer），最后汇总。
+
+    刻意**不打印流式 token**：三路 worker 并发时增量会交错成一片乱码，
+    所以每条结论都在 ``worker.result`` 事件里整段打印。
+    """
+    run_id = new_run_id()
+    bus, sink = _bus_for(run_id, stream=False)
+    translator = Translator(bus)
+
+    inputs = {
+        "task": task,
+        "workspace": str(workspace),
+        "subtasks": [],
+        "findings": [],
+        "summary": "",
+    }
+    config = {"configurable": {"thread_id": run_id}, "recursion_limit": 40}
+
+    console.print(f"[dim]run_id={run_id}  workspace={workspace}  并发={n}[/dim]\n")
+    console.print(Panel(task, title="任务（fanout）", border_style="blue"))
+    bus.emit(
+        "run.started",
+        mode="fanout",
+        task=task,
+        workspace=str(workspace),
+        model=getattr(model, "model_name", "?"),
+        n=n,
+    )
+
+    findings: list[dict] = []
+    summary = ""
+    try:
+        async with open_checkpointer(db_path or DEFAULT_DB) as saver:
+            graph = build_fanout_agent(
+                model=model,
+                logger=bus,
+                n=n,
+                checkpointer=saver,
+                # 让三个节点的 token 直接记进 translator，run.finished 才有正确数字
+                usage=translator.usage,
+            )
+            await _drive(graph, inputs, config, translator, bus)
+            snapshot = await graph.aget_state(config)
+            findings = list(snapshot.values.get("findings") or [])
+            summary = str(snapshot.values.get("summary") or "")
+    finally:
+        sink.close()
+
+    console.print()
+    if summary:
+        console.print(Panel(summary, title="汇总", border_style="green"))
+    usage = translator.usage
+    console.print(
+        f"[dim]tokens: in={usage['input_tokens']} out={usage['output_tokens']} "
+        f"total={usage['total_tokens']}  并发: {len(findings)} 路  日志: {sink.path}[/dim]"
+    )
+    return {
+        "run_id": run_id,
+        "final": summary,
+        "usage": translator.usage,
+        "log": str(sink.path),
+        "findings": findings,
+    }
+
+
 # --------------------------------------------------------------------------- #
 # 命令
 # --------------------------------------------------------------------------- #
@@ -401,6 +475,25 @@ def run(
     asyncio.run(
         _run(task, ws, steps, make_model(model), stream=not quiet, max_tokens=tokens)
     )
+
+
+@app.command()
+def fanout(
+    task: str = typer.Argument(..., help="要拆成多路并发的任务"),
+    workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w", help="工作目录"),
+    n: int = typer.Option(3, "--tasks", "-n", help="并发路数（1-8）"),
+    model: str | None = typer.Option(None, "--model", help="覆盖 LLM_MODEL"),
+) -> None:
+    """把一个任务拆成 N 路并发跑（Send 扇出 + reducer 合并）。"""
+    ws = workspace.resolve()
+    if not ws.exists():
+        console.print(f"[red]工作目录不存在：{ws}[/red]")
+        raise typer.Exit(code=2)
+    if not 1 <= n <= 8:
+        console.print(f"[red]--tasks 只能是 1-8，你给了 {n}[/red]")
+        raise typer.Exit(code=2)
+
+    asyncio.run(_fanout(task, ws, n, make_model(model)))
 
 
 @app.command()
