@@ -55,10 +55,14 @@ jobs:
         working-directory: web
         run: npm run build:pages
 
-      # enablement: 站点还没开时，让这个工作流自己开（省掉手动点 Settings 的一步）
+      # 站点必须先启用一次：仓库 Settings → Pages → Source 选「GitHub Actions」。
+      # 不能用 GITHUB_TOKEN 自己开（那需要仓库 admin 权限，token 只有 pages:write），
+      # 所以这里只给出提示，不设 enablement —— 设了也只会在这一步红掉。
+      - name: 提示
+        run: |
+          echo "::notice::如果下一行报 'Get Pages site failed'，去 Settings → Pages → Source 选 GitHub Actions，然后重跑本工作流。"
+
       - uses: actions/configure-pages@v5
-        with:
-          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/dist-pages
