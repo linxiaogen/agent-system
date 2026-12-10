@@ -266,6 +266,12 @@ worker 是**子图**（`build_agent` 编译出来的完整 agent⇄tools 循环�
 `build_fs_tools()`，四个工具全给了 worker，和 prompt 里"你不能写文件"矛盾；
 子图没有审批闸门，等于给了一张不受监督的写权限。`tests/test_team.py` 有用例盯着。
 
+worker 子图用 `astream` 跑（不是 `ainvoke`），挂一个 `Translator(logger, worker_index=i)`：
+它把子图里的工具调用翻译成 `worker.tool.call` / `worker.tool.result`（带 worker 编号），
+**不发** `msg.delta` / `msg.completed`——子图的节点名和主图一样，混在一起前端会把
+worker 的过程当成人机对话，甚至把子图的结束当整条 run 结束。界面据此在 worker 卡片上
+显示"用过 list_files、read_file"，而不是只给一个 `tools=8` 的计数。
+
 ### 5.4 三种模式怎么选、怎么触发
 
 CLI 是**子命令**，没有 `--mode` 参数：
@@ -314,6 +320,7 @@ class Event(BaseModel):
 | `run.started` | task, model |
 | `msg.delta` / `msg.completed` | 流式增量 / 整段 |
 | `tool.call` / `tool.result` | call_id, name, args, ok, output, duration_ms |
+| `worker.tool.call` / `worker.tool.result` | 同上，外加 `worker` 编号——team 子图内部的工具调用 |
 | `approval.requested` / `approval.resolved` | 对应 interrupt / Command(resume) |
 | `ask.requested` / `ask.resolved` | 同审批，语义是反问 |
 | `artifact.created` | diff / file |

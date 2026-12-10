@@ -150,6 +150,11 @@ worker 只给**只读工具**（`build_fs_tools(workspace, readonly=True)` → l
 而 prompt 写着「你不能写文件」——子图没有审批闸门，模型一旦决定写就直接写了。
 现在 `tests/test_team.py` 有一条用例盯着它。
 
+worker 跑的是 `astream` + 带 `worker_index` 的 Translator，所以它**内部**调了哪些工具
+会以 `worker.tool.call` / `worker.tool.result` 事件发出来，界面在 worker 卡片上
+显示「用过 list_files、read_file」。以前用 `ainvoke`，这些事件全丢在子图里，
+只有一个 `tools=N` 计数——上面那个越界就是这么瞒过去的。
+
 **踩过的坑**：worker 的步数预算必须写进 system prompt。早先没写，它会一路读完所有
 相关文件，然后在「该作答」的前一步被砍掉，只留下一句「已达到步数上限」当结论。
 现在 prompt 里明说「你最多 N 轮，最后一轮必须直接给结论」；真撞了预算也会被标成

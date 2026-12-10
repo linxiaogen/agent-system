@@ -35,10 +35,18 @@ _INTERNAL_NODES = {"supervisor", "planner", "worker", "reduce"}
 
 
 class Translator:
-    """一条 run 一个实例：持有累计 usage 与最后一段回答文本。"""
+    """一条 run 一个实例：持有累计 usage 与最后一段回答文本。
 
-    def __init__(self, bus: EventBus) -> None:
+    ``worker_index`` 不为 None 时，这个实例是给 **team 的 worker 子图**用的：
+    子图的节点名（agent / tools）和父图一模一样，如果照常发 ``msg.completed`` /
+    ``tool.call``，前端会把 worker 的内部过程当成人机对话，甚至把子图的
+    ``run.finished`` 当成整条 run 结束。所以子图只发带 ``worker`` 编号的
+    ``worker.tool.call`` / ``worker.tool.result``，其余一律不发。
+    """
+
+    def __init__(self, bus: EventBus, *, worker_index: int | None = None) -> None:
         self.bus = bus
+        self.worker_index = worker_index
         self.usage: dict[str, int] = {
             "input_tokens": 0,
             "output_tokens": 0,
@@ -74,6 +82,9 @@ class Translator:
         chunk, meta = payload if isinstance(payload, tuple) else (payload, None)
         # messages 流里 ToolMessage 也会混进来，工具输出由 updates 分支负责
         if not isinstance(chunk, AIMessageChunk):
+            return
+        # 子图的正文不推流：worker 的结论由 team.worker 一次性带回来
+        if self.worker_index is not None:
             return
         node = meta.get("langgraph_node") if isinstance(meta, dict) else None
         if node in _INTERNAL_NODES:
@@ -133,6 +144,12 @@ class Translator:
             for call in (message.tool_calls or [])
         ]
         text = str(message.content or "")
+        if self.worker_index is not None:
+            # 子图：只把工具调用发出去，正文留给 team.worker 汇总
+            for call in calls:
+                self.bus.emit("worker.tool.call", worker=self.worker_index, **call)
+            return
+
         self.bus.emit(
             "msg.completed",
             node=node,
@@ -153,14 +170,19 @@ class Translator:
             artifact = {}
 
         output = str(message.content or "")
-        self.bus.emit(
-            "tool.result",
-            call_id=getattr(message, "tool_call_id", None),
-            name=getattr(message, "name", None),
-            ok=bool(artifact.get("ok", not output.startswith("ERROR:"))),
-            output=output,
-            duration_ms=artifact.get("duration_ms"),
-        )
+        payload = {
+            "call_id": getattr(message, "tool_call_id", None),
+            "name": getattr(message, "name", None),
+            "ok": bool(artifact.get("ok", not output.startswith("ERROR:"))),
+            "output": output,
+            "duration_ms": artifact.get("duration_ms"),
+        }
+
+        if self.worker_index is not None:
+            self.bus.emit("worker.tool.result", worker=self.worker_index, **payload)
+            return
+
+        self.bus.emit("tool.result", **payload)
 
         # 写/改文件才产出 artifact 事件，给 UI 的 diff 视图用
         diff = artifact.get("diff")

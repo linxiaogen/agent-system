@@ -113,6 +113,18 @@ async def test_supervisor_dispatches_two_workers_subgraphs(tmp_path: Path) -> No
     assert sink.types.count("team.accepted") == 1
     assert "team.revise" not in sink.types
 
+    # worker 的内部工具调用要能被看到（以前用 ainvoke，子图的事件全丢了，
+    # 界面上只有一个 tools=N 计数，看不出它读过哪些文件）
+    calls = [event for event in sink.events if event.type == "worker.tool.call"]
+    results = [event for event in sink.events if event.type == "worker.tool.result"]
+    assert calls, "worker 的工具调用应该发 worker.tool.call"
+    assert results, "worker 的工具结果应该发 worker.tool.result"
+    assert {event.data["worker"] for event in calls} == {0, 1}
+    assert {event.data["name"] for event in calls} == {"read_file"}
+    # 子图的过程不能污染主图：不能有 worker 发出来的 msg.delta / tool.call
+    assert "tool.call" not in sink.types
+    assert "msg.delta" not in sink.types
+
 
 async def test_review_can_send_workers_back(tmp_path: Path) -> None:
     """reflection 回环：第一次评审不通过 → 再派一份补充调研 → 第二次通过。"""

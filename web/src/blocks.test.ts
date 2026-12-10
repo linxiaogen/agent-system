@@ -315,6 +315,62 @@ describe("审批配对", () => {
   });
 });
 
+describe("worker 的工具调用", () => {
+  const workerEvent = (index: number, role: string) =>
+    event("team.worker", {
+      round: 1,
+      index,
+      role,
+      brief: "b",
+      text: "结论",
+      stopped: false,
+      steps: 2,
+      tools: 1,
+      duration_ms: 12,
+    });
+
+  it("按 worker 编号归到对应的卡片上", () => {
+    const { blocks } = buildTimeline([
+      event("worker.tool.call", { worker: 0, call_id: "c1", name: "read_file", args: {} }),
+      event("worker.tool.result", {
+        worker: 0,
+        call_id: "c1",
+        name: "read_file",
+        ok: true,
+        output: "…",
+        duration_ms: 3,
+      }),
+      event("worker.tool.call", { worker: 1, call_id: "c2", name: "list_files", args: {} }),
+      event("worker.tool.result", {
+        worker: 1,
+        call_id: "c2",
+        name: "list_files",
+        ok: false,
+        output: "ERROR: 不行",
+        duration_ms: 1,
+      }),
+      workerEvent(0, "文档"),
+      workerEvent(1, "结构"),
+    ]);
+
+    const workers = blocks.filter((block) => block.kind === "worker");
+    expect(workers).toHaveLength(2);
+    expect(workers[0]?.kind === "worker" ? workers[0].toolCalls : null).toEqual([
+      { name: "read_file", ok: true },
+    ]);
+    expect(workers[1]?.kind === "worker" ? workers[1].toolCalls : null).toEqual([
+      { name: "list_files", ok: false },
+    ]);
+  });
+
+  it("子图事件不会污染主时间线（不生成 tool 卡）", () => {
+    const { blocks } = buildTimeline([
+      event("worker.tool.call", { worker: 0, call_id: "c1", name: "read_file", args: {} }),
+    ]);
+    expect(blocks.some((block) => block.kind === "tool")).toBe(false);
+  });
+});
+
 describe("终态与未知事件", () => {
   it("run.failed 生成失败块", () => {
     const { blocks } = buildTimeline([event("run.failed", { error: "PermissionError: data" })]);

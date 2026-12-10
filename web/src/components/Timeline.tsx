@@ -43,6 +43,18 @@ function Status({ text, tone, meta }: { text: string; tone: string; meta?: strin
   );
 }
 
+/** worker 内部用过哪些工具，按名字合并计数：read_file ×3、list_files ×1 ✗ */
+function toolChips(calls: { name: string; ok: boolean | null }[]) {
+  const map = new Map<string, { ok: number; bad: number }>();
+  for (const call of calls) {
+    const entry = map.get(call.name) ?? { ok: 0, bad: 0 };
+    if (call.ok === false) entry.bad += 1;
+    else entry.ok += 1;
+    map.set(call.name, entry);
+  }
+  return [...map.entries()].map(([name, counts]) => ({ name, ...counts }));
+}
+
 /** 刚发起、还没有事件时的等待提示：带秒数，让"在动"这件事看得见 */
 function WaitingHint() {
   const [seconds, setSeconds] = useState(0);
@@ -182,6 +194,23 @@ export function Timeline({
               </span>
               <span className="tnum ml-auto font-mono text-[11px] text-dim">{block.meta}</span>
             </div>
+
+            {block.toolCalls.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-line/60 px-3.5 py-1 text-[10.5px] text-dim/80">
+                <span className="text-dim/50">用过</span>
+                {toolChips(block.toolCalls).map((chip) => (
+                  <span
+                    key={chip.name}
+                    className="rounded border border-line px-1.5 py-0.5 font-mono"
+                    title={`${chip.name}：成功 ${chip.ok} 次${chip.bad ? `，失败 ${chip.bad} 次` : ""}`}
+                  >
+                    {chip.name}
+                    {chip.ok > 1 && <span className="text-dim/60"> ×{chip.ok}</span>}
+                    {chip.bad > 0 && <span className="text-err"> ×{chip.bad} ✗</span>}
+                  </span>
+                ))}
+              </div>
+            )}
             <div className="px-3.5 py-2.5">
               {block.stopped && (
                 <div className="mb-1.5 inline-flex items-center gap-1 rounded border border-err/30 bg-err/10 px-1.5 py-0.5 text-[11px] text-err">

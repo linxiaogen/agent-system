@@ -51,6 +51,8 @@ export type Block =
       text: string;
       meta: string;
       stopped: boolean;
+      /** worker 子图内部调过的工具（来自 worker.tool.* 事件） */
+      toolCalls: { name: string; ok: boolean | null }[];
     }
   | {
       kind: "teamPlan";
@@ -86,6 +88,8 @@ export function buildTimeline(events: RunEvent[]): Timeline {
   type ApprovalBlock = Extract<Block, { kind: "approval" }>;
   const approvalByCallId = new Map<string, ApprovalBlock>();
   const pendingApprovals: ApprovalBlock[] = [];
+  // worker 的工具调用先到、worker 结论后到（team.worker），所以先按编号攒着
+  const workerTools = new Map<number, { name: string; ok: boolean | null; callId: string | null }[]>();
   let budget: Budget | null = null;
   let streaming: Block | null = null;
 
@@ -119,6 +123,13 @@ export function buildTimeline(events: RunEvent[]): Timeline {
 
   const closeStream = () => {
     streaming = null;
+  };
+
+  /** 取走某个 worker 攒下的工具调用（worker 结论到达时调用） */
+  const takeWorkerTools = (index: number) => {
+    const list = workerTools.get(index) ?? [];
+    workerTools.delete(index);
+    return list.map((item) => ({ name: item.name, ok: item.ok }));
   };
 
   for (const event of events) {
@@ -155,6 +166,24 @@ export function buildTimeline(events: RunEvent[]): Timeline {
           blocks.push({ kind: "agent", id, text, streaming: false });
         }
         closeStream();
+        break;
+      }
+
+      case "worker.tool.call": {
+        const list = workerTools.get(event.data.worker) ?? [];
+        list.push({ name: event.data.name, ok: null, callId: event.data.call_id });
+        workerTools.set(event.data.worker, list);
+        break;
+      }
+
+      case "worker.tool.result": {
+        const list = workerTools.get(event.data.worker) ?? [];
+        // 同一个 worker 可能并行调好几个工具，按 call_id 对上；对不上就取最后一个
+        const target =
+          [...list].reverse().find((item) => item.ok === null && item.callId === event.data.call_id) ??
+          [...list].reverse().find((item) => item.ok === null);
+        if (target) target.ok = event.data.ok;
+        workerTools.set(event.data.worker, list);
         break;
       }
 
@@ -304,6 +333,7 @@ export function buildTimeline(events: RunEvent[]): Timeline {
           text: event.data.text,
           meta: formatMs(event.data.duration_ms),
           stopped: event.data.stopped ?? false,
+          toolCalls: takeWorkerTools(event.data.index),
         });
         break;
       }
@@ -341,6 +371,7 @@ export function buildTimeline(events: RunEvent[]): Timeline {
           text: data.text,
           meta: `steps=${data.steps} tools=${data.tools} ${formatMs(data.duration_ms)}`,
           stopped: data.stopped,
+          toolCalls: takeWorkerTools(data.index),
         });
         break;
       }

@@ -76,6 +76,29 @@ export interface ArtifactCreated extends Base {
   data: { path: string; kind: string; diff: string };
 }
 
+/**
+ * team 模式里 worker **子图内部**的工具调用。
+ *
+ * 单独两种事件而不是复用 tool.call：子图的节点名和主图一样，混在一起的话
+ * 前端会把 worker 的过程当成人机对话。带 `worker` 编号，归到对应的 worker 卡里。
+ */
+export interface WorkerToolCall extends Base {
+  type: "worker.tool.call";
+  data: { worker: number; call_id: string | null; name: string; args: Record<string, unknown> };
+}
+
+export interface WorkerToolResult extends Base {
+  type: "worker.tool.result";
+  data: {
+    worker: number;
+    call_id: string | null;
+    name: string;
+    ok: boolean;
+    output: string;
+    duration_ms: number | null;
+  };
+}
+
 export interface ApprovalRequested extends Base {
   type: "approval.requested";
   data: { request_id: string; reason: string; calls: ToolCallBrief[] };
@@ -230,6 +253,8 @@ export type RunEvent =
   | ToolCall
   | ToolResult
   | ArtifactCreated
+  | WorkerToolCall
+  | WorkerToolResult
   | ApprovalRequested
   | ApprovalResolved
   | AskRequested

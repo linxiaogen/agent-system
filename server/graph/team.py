@@ -38,6 +38,7 @@ from langgraph.types import Command, Send
 
 from server.graph.build import build_agent
 from server.obs import NullLogger
+from server.stream.translate import Translator
 from server.tools.fs import build_fs_tools
 
 
@@ -180,20 +181,31 @@ def build_team_agent(
     async def worker(payload: dict) -> dict:
         """一个 worker = 跑一次子图。这里拿到的是 Send 传进来的 payload。"""
         start = time.perf_counter()
-        result = await worker_graph.ainvoke(
-            {
-                "messages": [HumanMessage(content=payload["brief"])],
-                "workspace": workspace,
-                "budget": {
-                    "max_steps": max_worker_steps,
-                    "steps_used": 0,
-                    "max_tokens": 0,
-                    "tokens_used": 0,
-                },
-                "approvals": [],
+        inputs = {
+            "messages": [HumanMessage(content=payload["brief"])],
+            "workspace": workspace,
+            "budget": {
+                "max_steps": max_worker_steps,
+                "steps_used": 0,
+                "max_tokens": 0,
+                "tokens_used": 0,
             },
+            "approvals": [],
+        }
+        # 用 astream 而不是 ainvoke：子图里的工具调用要能被看到（哪个 worker 读了
+        # 哪些文件）。Translator 带 worker_index 时只发 worker.tool.*，
+        # 不会污染主图的对话流。
+        relay = Translator(logger, worker_index=payload["index"])
+        result: dict = {}
+        async for mode, chunk in worker_graph.astream(
+            inputs,
             config={"recursion_limit": max_worker_steps * 2 + 4},
-        )
+            stream_mode=["updates", "values"],
+        ):
+            if mode == "values":
+                result = chunk or {}
+            else:
+                relay.feed(mode, chunk)
 
         messages = result.get("messages") or []
         text = str(messages[-1].content) if messages else ""
