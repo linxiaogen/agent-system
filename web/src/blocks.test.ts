@@ -222,6 +222,18 @@ describe("终态与未知事件", () => {
     expect(blocks[0]).toMatchObject({ kind: "agent", text: "还在" });
   });
 
+  it("run.continued 生成用户气泡（多轮对话）", () => {
+    const { blocks } = buildTimeline([
+      completed("第一轮回答"),
+      event("run.finished", { usage: null }),
+      event("run.continued", { text: "接着说", history: 4 }),
+      delta("第二轮"),
+    ]);
+
+    expect(blocks.map((block) => block.kind)).toEqual(["agent", "status", "user", "agent"]);
+    expect(blocks[2]).toMatchObject({ kind: "user", text: "接着说" });
+  });
+
   it("空事件流返回空时间线", () => {
     expect(buildTimeline([])).toEqual({ blocks: [], budget: null });
   });

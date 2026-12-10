@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { RunMode } from "../types";
 
 interface Props {
   disabled: boolean;
+  /** 递增这个值就聚焦输入框（"新对话"按钮用） */
+  focusToken?: number;
   onCreate: (body: {
     task: string;
     workspace: string | null;
@@ -22,12 +24,17 @@ const field =
   "rounded-md border border-line bg-bg px-2.5 py-1.5 text-[12.5px] outline-none " +
   "transition-colors focus:border-accent/60";
 
-export function Composer({ disabled, onCreate }: Props) {
+export function Composer({ disabled, focusToken = 0, onCreate }: Props) {
   const [task, setTask] = useState("");
   const [mode, setMode] = useState<RunMode>("run");
   const [n, setN] = useState(2);
   const [workspace, setWorkspace] = useState("");
   const [busy, setBusy] = useState(false);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (focusToken > 0) areaRef.current?.focus();
+  }, [focusToken]);
 
   if (disabled) {
     return (
@@ -60,6 +67,7 @@ export function Composer({ disabled, onCreate }: Props) {
       }}
     >
       <textarea
+        ref={areaRef}
         value={task}
         onChange={(event) => setTask(event.target.value)}
         rows={2}

@@ -23,6 +23,7 @@ export interface ToolResultData {
 
 export type Block =
   | { kind: "agent"; id: number; text: string; streaming: boolean }
+  | { kind: "user"; id: number; text: string }
   | {
       kind: "tool";
       id: number;
@@ -334,6 +335,12 @@ export function buildTimeline(events: RunEvent[]): Timeline {
         closeStream();
         const reason = event.data.error ?? event.data.reason ?? "未知原因";
         blocks.push({ kind: "failure", id, text: reason });
+        break;
+      }
+
+      case "run.continued": {
+        closeStream();
+        blocks.push({ kind: "user", id, text: event.data.text });
         break;
       }
 

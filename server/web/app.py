@@ -185,6 +185,10 @@ class ResumeRequest(BaseModel):
     answer: str | None = None
 
 
+class ChatRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
 @app.get("/api/auth/session")
 def api_session(request: Request) -> dict[str, Any]:
     return {
@@ -249,6 +253,37 @@ def api_create_run(body: RunRequest) -> dict[str, Any]:
         "mode": body.mode,
         "n": n,
     }
+
+
+@app.post("/api/runs/{run_id}/message", dependencies=[Depends(auth.require)])
+def api_chat(run_id: str, body: ChatRequest) -> dict[str, Any]:
+    """在已有 run 的上下文里接着说一句（同一个 thread，日志追加）。
+
+    只支持 ``mode=run``：fanout / team 的状态形状不同（一个是 subtasks，一个是
+    assignments），拿主图的 agent 去接它们只会跑出莫名其妙的东西。
+    """
+    _checked(run_id)
+    path = runstore.event_path(run_id)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
+
+    if runner.is_running(run_id):
+        raise HTTPException(status_code=409, detail="这个 run 还在跑，等它停下再说")
+
+    summary = runstore.summarise(path)
+    if summary["mode"] != "run":
+        raise HTTPException(
+            status_code=400,
+            detail=f"只有 run 模式能接着聊（这条是 {summary['mode']}）",
+        )
+    if summary["status"] == "waiting":
+        raise HTTPException(status_code=409, detail="这个 run 停在审批/提问上，先处理它")
+
+    try:
+        handle = runner.start_chat(run_id, body.text)
+    except OSError as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"启动失败：{exc}") from exc
+    return {"run_id": run_id, "pid": handle.pid}
 
 
 @app.post("/api/runs/{run_id}/resume", dependencies=[Depends(auth.require)])

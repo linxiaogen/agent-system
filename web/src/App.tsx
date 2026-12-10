@@ -5,6 +5,7 @@ import { buildTimeline } from "./blocks";
 import type { Block } from "./blocks";
 import { ArtifactsPane } from "./components/ArtifactsPane";
 import { Composer } from "./components/Composer";
+import { ContinueBox } from "./components/ContinueBox";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { LoginForm } from "./components/LoginForm";
 import { RunList } from "./components/RunList";
@@ -25,6 +26,7 @@ export default function App() {
   // null = 跟随内容自动决定（有产物才显示），用户点过之后才变成显式开关
   const [artifactsOverride, setArtifactsOverride] = useState<boolean | null>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const [composerFocus, setComposerFocus] = useState(0);
   const currentRef = useRef<RunSummaryRow | null>(null);
   currentRef.current = current;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -69,6 +71,25 @@ export default function App() {
   const timeline = useMemo(() => buildTimeline(stream.events), [stream.events]);
 
   const canAct = Boolean(session?.authenticated) && current?.status === "waiting";
+
+  // 只有 run 模式有对话上下文；fanout / team 是任务型的，接着聊没意义
+  const canContinue =
+    Boolean(session?.authenticated) &&
+    current?.mode === "run" &&
+    (current?.status === "finished" || current?.status === "failed");
+
+  const sendMessage = useCallback(async (text: string) => {
+    const runId = currentRef.current?.run_id;
+    if (!runId) return;
+    try {
+      await api.send(runId, text);
+      setCurrent((prev) => (prev ? { ...prev, status: "running" } : prev));
+      setNonce((value) => value + 1);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, []);
 
   const resume = useCallback(
     async (runId: string, body: Record<string, unknown>) => {
@@ -180,6 +201,17 @@ export default function App() {
         <span className={badgeClass}>{badge}</span>
         <span className="tnum text-[11.5px] text-dim/80">{runs.length} runs</span>
 
+        <button
+          type="button"
+          onClick={() => {
+            setCurrent(null);
+            setComposerFocus((value) => value + 1);
+          }}
+          className="rounded-md border border-line px-2 py-0.5 text-[11.5px] text-dim transition-colors hover:border-dim/40 hover:text-text"
+        >
+          ＋ 新对话
+        </button>
+
         <div className="ml-auto flex items-center gap-3">
           {error && (
             <span className="max-w-[340px] truncate text-[11.5px] text-err" title={error}>
@@ -259,7 +291,13 @@ export default function App() {
             )}
           </div>
 
-          <Composer disabled={!session?.authenticated} onCreate={create} />
+          {canContinue && <ContinueBox onSend={sendMessage} />}
+
+          <Composer
+            disabled={!session?.authenticated}
+            focusToken={composerFocus}
+            onCreate={create}
+          />
 
           {/* 长任务滚上去看历史后，给一条回到底部的捷径（结论在最后） */}
           {!atBottom && timeline.blocks.length > 0 && (

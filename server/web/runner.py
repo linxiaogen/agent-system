@@ -133,6 +133,16 @@ def resume_run(
     return _spawn(run_id, argv, "resume")
 
 
+def start_chat(run_id: str, text: str) -> Handle:
+    """在已有 run 的上下文里接着说一句。
+
+    复用同一个 thread 的 checkpoint，所以历史、预算、workspace 都接着用——
+    这不是"新 run"，日志也追加到同一个 jsonl。
+    """
+    argv = [sys.executable, "-m", "cli.main", "chat", run_id, text]
+    return _spawn(run_id, argv, "chat")
+
+
 def get(run_id: str) -> Handle | None:
     return _PROCS.get(run_id)
 

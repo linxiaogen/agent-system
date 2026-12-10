@@ -71,6 +71,9 @@ Ctrl-C、崩溃、关机都不会丢进度：
 agent resume <run_id> --approve        # 批准并执行
 agent resume <run_id> --deny           # 拒绝，agent 会换个办法
 agent resume <run_id> --answer "..."   # 回答 agent 用 ask_user 提的问题
+
+# 在已有 run 的上下文里接着说一句（同一个 thread，历史/预算接着算）
+agent chat <run_id> "刚才那个文件里，入口函数叫什么？"
 ```
 
 拒绝时命令**不执行**，而是回一条 `ERROR: 用户拒绝...` 给模型让它重规划。
@@ -180,9 +183,10 @@ npm run shot -- --click "历史快照" --out ../.tmp/shots/history.png
 是 SSE 订阅（**指数退避重连 + 30fps 合批**）、`blocks.ts` 把事件流折叠成时间线块
 （纯函数）、`components/` 是各个卡片。
 
-三栏：run 列表 / 事件时间线 / 快照历史。时间线里工具调用带耗时、写文件直接渲染
-unified diff（`+`/`-` 上色）、审批和反问各有自己的卡片；`历史快照` 面板列出 M5 的
-每一步，并给出对应的 `agent replay` 命令（只读界面不替你执行）。
+三栏：run 列表 / 事件时间线 / 产物（写过的文件 + diff，可收起）。时间线里工具调用带耗时、
+写文件直接渲染 unified diff（`+`/`-` 上色）、审批和反问各有自己的卡片；
+底部是**发起新 run** 的输入框，选中的 run 已结束时上方会多一条「接着聊」——
+它复用同一个 thread，历史接着算。
 
 **默认只读；配了口令才可写。** 不配 `AGENT_WEB_PASSWORD` 时写接口整体关闭（403）：
 
@@ -217,6 +221,7 @@ $env:AGENT_WEB_PASSWORD='自己定一个'
 | POST | `/api/auth/login` | 口令换 cookie |
 | POST | `/api/runs` | 起一个 run（需登录） |
 | POST | `/api/runs/{id}/resume` | 批准 / 拒绝 / 回答（需登录） |
+| POST | `/api/runs/{id}/message` | 在已有 run 的上下文里接着说一句（需登录，仅 `mode=run`） |
 | POST | `/api/runs/{id}/cancel` | 终止正在跑的子进程（需登录） |
 
 **默认过滤 `llm.request` / `llm.response`**：这两个事件里是完整 prompt，可能包含

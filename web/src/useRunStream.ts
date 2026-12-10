@@ -56,9 +56,17 @@ export function useRunStream(runId: string | null, options: Options): StreamStat
     let source: EventSource | null = null;
     let retryTimer: number | null = null;
     let flushTimer: number | null = null;
+    let closeTimer: number | null = null;
     let pending: RunEvent[] = [];
     let lastSeq = 0;
     let attempt = 0;
+
+    const cancelClose = () => {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+    };
 
     const flush = () => {
       flushTimer = null;
@@ -96,12 +104,27 @@ export function useRunStream(runId: string | null, options: Options): StreamStat
         schedule();
 
         if (isTerminal(event.type)) {
+          // 注意：**不能立刻关流**。一个 run 接着聊之后，日志里会有多个终态事件
+          // （每轮一个 run.finished）；收到第一个就关，后面几轮就永远渲染不出来。
+          // 这里只标记"这一轮结束了"，稍后再关；期间若又来了事件（下一轮），取消关闭。
           ended = true;
           flush();
-          source?.close();
-          source = null;
-          setState((prev) => ({ ...prev, ended: true, connected: false }));
+          setState((prev) => ({ ...prev, ended: true }));
           onTerminalRef.current?.(event);
+          cancelClose();
+          closeTimer = window.setTimeout(() => {
+            closeTimer = null;
+            source?.close();
+            source = null;
+          }, 600);
+          return;
+        }
+
+        // 新的一轮开始了（run.continued / 续跑的事件），回到"未结束"
+        cancelClose();
+        if (ended) {
+          ended = false;
+          setState((prev) => ({ ...prev, ended: false }));
         }
       };
 
@@ -124,6 +147,7 @@ export function useRunStream(runId: string | null, options: Options): StreamStat
       source?.close();
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       if (flushTimer !== null) window.clearTimeout(flushTimer);
+      if (closeTimer !== null) window.clearTimeout(closeTimer);
     };
   }, [runId, follow, nonce]);
 

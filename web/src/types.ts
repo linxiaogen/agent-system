@@ -193,6 +193,12 @@ export interface RunFailed extends Base {
   data: { error?: string; reason?: string };
 }
 
+/** 用户在已有 run 上接着说了一句（同一个 thread） */
+export interface RunContinued extends Base {
+  type: "run.continued";
+  data: { text: string; history: number };
+}
+
 export interface RunReplayed extends Base {
   type: "run.replayed";
   data: { step: number; decision: string; checkpoint_id: string };
@@ -241,6 +247,7 @@ export type RunEvent =
   | RunPaused
   | RunFinished
   | RunFailed
+  | RunContinued
   | RunReplayed
   | RunResumed
   | LlmEvent;

@@ -19,6 +19,7 @@ from pathlib import Path
 
 import typer
 from dotenv import load_dotenv
+from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 from rich.console import Console
 from rich.panel import Panel
@@ -416,6 +417,90 @@ async def _resume(
     }
 
 
+async def _chat(
+    run_id: str,
+    text: str,
+    model,
+    *,
+    stream: bool = True,
+    db_path: str | Path | None = None,
+) -> dict:
+    """在已有 run 的上下文里再聊一轮。
+
+    和 ``_resume`` 的区别：resume 是「把停下的那步接着跑」，chat 是「用户又说了句话」。
+    所以喂给图的是新的 ``HumanMessage``（``add_messages`` reducer 会追加到历史后面），
+    而不是 ``Command(resume=...)``。同一个 ``thread_id`` 意味着 checkpoint 里的
+    历史、预算、workspace 全都接着用。
+    """
+    sink: JsonlEventSink | None = None
+    translator: Translator | None = None
+    pending: dict | None = None
+
+    try:
+        async with open_checkpointer(db_path or DEFAULT_DB) as saver:
+            values = await read_state(saver, run_id)
+            workspace = (values or {}).get("workspace")
+            if not workspace:
+                console.print(
+                    Panel(
+                        f"在 {db_path or DEFAULT_DB} 里找不到 run {run_id} 的状态，没法接着聊。",
+                        title="[red]无法继续",
+                        border_style="red",
+                    )
+                )
+                raise typer.Exit(code=2)
+
+            ws = Path(workspace)
+            bus, sink = _bus_for(run_id, stream)
+            translator = Translator(bus)
+            graph = build_agent(
+                model=model or make_model(),
+                tools=_build_tools(ws),
+                checkpointer=saver,
+                logger=bus,
+            )
+            config = thread_config(run_id)
+            snapshot = await graph.aget_state(config)
+
+            budget = dict(snapshot.values.get("budget") or {})
+            config["recursion_limit"] = int(budget.get("max_steps") or 30) * 2 + 4
+            history = len(snapshot.values.get("messages") or [])
+
+            bus.emit("run.continued", text=text, history=history)
+            console.print(
+                f"[dim]接着聊  run_id={run_id}  已有 {history} 条消息  workspace={ws}[/dim]\n"
+            )
+
+            await _drive(
+                graph,
+                {"messages": [HumanMessage(content=text)]},
+                config,
+                translator,
+                bus,
+            )
+            pending = _pending_request(await graph.aget_state(config))
+            bus.emit(
+                "run.paused" if pending is not None else "run.finished",
+                usage=translator.usage,
+            )
+    finally:
+        if sink is not None:
+            sink.close()
+
+    assert translator is not None and sink is not None
+    _report(translator, sink)
+    if pending is not None:
+        _print_pending(run_id, pending)
+    return {
+        "run_id": run_id,
+        "final": translator.final_text,
+        "usage": translator.usage,
+        "log": str(sink.path),
+        "continued": True,
+        "pending": pending,
+    }
+
+
 async def _fanout(
     task: str,
     workspace: Path,
@@ -770,6 +855,17 @@ def resume(
             decision=decision,
         )
     )
+
+
+@app.command()
+def chat(
+    run_id: str = typer.Argument(..., help="要接着聊的 run id"),
+    text: str = typer.Argument(..., help="这一轮说的话"),
+    model: str | None = typer.Option(None, "--model", help="覆盖 LLM_MODEL"),
+    quiet: bool = typer.Option(False, "--quiet", "-q", help="不打印流式 token"),
+) -> None:
+    """在已有 run 的上下文里接着说一句（同一个 thread，历史和预算接着算）。"""
+    asyncio.run(_chat(run_id, text, make_model(model), stream=not quiet))
 
 
 @app.command()

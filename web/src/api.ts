@@ -43,6 +43,13 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  /** 在已有 run 的上下文里接着说一句（同一个 thread） */
+  send: (runId: string, text: string) =>
+    request<{ run_id: string; pid: number }>(`/api/runs/${encodeURIComponent(runId)}/message`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+
   cancel: (runId: string) =>
     request<{ ok: boolean }>(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
       method: "POST",

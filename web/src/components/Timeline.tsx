@@ -72,6 +72,15 @@ export function Timeline({ blocks, canAct, waiting = false, onDecide, onAnswer }
           </div>
         );
 
+      case "user":
+        return (
+          <div className="flex justify-end">
+            <div className="max-w-[78%] whitespace-pre-wrap break-words rounded-lg rounded-br-sm border border-accent/25 bg-accent/[0.09] px-3.5 py-2 text-[13px] text-text/90">
+              {block.text}
+            </div>
+          </div>
+        );
+
       case "tool":
         return (
           <ToolCard

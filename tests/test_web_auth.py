@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,22 @@ from server.web import auth, runner
 from server.web.app import app
 
 PASSWORD = "let-me-in-please"
+
+
+def _write_run(log_dir: Path, run_id: str, mode: str, last_type: str) -> None:
+    """造一份最小日志：run.started(mode) + 一个终态事件。"""
+    events = [
+        {
+            "run_id": run_id,
+            "seq": 1,
+            "ts": "2026-12-10T00:00:00+00:00",
+            "type": "run.started",
+            "data": {"mode": mode, "task": "t"},
+        },
+        {"run_id": run_id, "seq": 2, "ts": "2026-12-10T00:00:01+00:00", "type": last_type, "data": {}},
+    ]
+    text = "\n".join(json.dumps(event) for event in events) + "\n"
+    (log_dir / f"{run_id}.jsonl").write_text(text, encoding="utf-8")
 
 
 @pytest.fixture()
@@ -171,6 +188,37 @@ def test_runner_workdir_is_cwd_not_module_path(tmp_path: Path, monkeypatch) -> N
 
     monkeypatch.setenv("AGENT_HOME", str(tmp_path / "home"))
     assert runner._workdir() == (tmp_path / "home").resolve()
+
+
+def test_chat_endpoint_guards(
+    client: TestClient, with_password: None, monkeypatch, tmp_path: Path
+) -> None:
+    """接着聊：只有 run 模式、已结束、没在跑的时候才放行。"""
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    monkeypatch.setenv("AGENT_LOG_DIR", str(log_dir))
+    client.post("/api/auth/login", json={"password": PASSWORD})
+
+    _write_run(log_dir, "run-ok", "run", "run.finished")
+    _write_run(log_dir, "run-fan", "fanout", "run.finished")
+    _write_run(log_dir, "run-wait", "run", "run.paused")
+
+    captured: dict = {}
+
+    def fake_chat(run_id: str, text: str) -> SimpleNamespace:
+        captured.update(run_id=run_id, text=text)
+        return SimpleNamespace(pid=1)
+
+    monkeypatch.setattr(runner, "start_chat", fake_chat)
+
+    ok = client.post("/api/runs/run-ok/message", json={"text": "接着说"})
+    assert ok.status_code == 200, ok.text
+    assert captured == {"run_id": "run-ok", "text": "接着说"}
+
+    assert client.post("/api/runs/run-fan/message", json={"text": "x"}).status_code == 400
+    assert client.post("/api/runs/run-wait/message", json={"text": "x"}).status_code == 409
+    assert client.post("/api/runs/nope/message", json={"text": "x"}).status_code == 404
+    assert client.post("/api/runs/run-ok/message", json={"text": ""}).status_code == 422
 
 
 def test_valid_run_id_rules() -> None:

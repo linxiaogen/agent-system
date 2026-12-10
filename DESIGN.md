@@ -168,7 +168,8 @@ class Event(BaseModel):
 | GET | `/api/runs/{id}` | ✅ 摘要 |
 | GET | `/api/runs/{id}/events` | ✅ SSE，支持 `Last-Event-ID`、`follow=1`、`debug=1` |
 | GET | `/api/runs/{id}/history` | ✅ 快照列表（M5 时间旅行的数据源） |
-| POST | `/api/runs/{id}/resume` | ✅ 批准 / 拒绝 / 回答（原 `/input`） |
+| POST | `/api/runs/{id}/resume` | ✅ 批准 / 拒绝 / 回答 |
+| POST | `/api/runs/{id}/message` | ✅ 在已有 run 的上下文里接着说一句（仅 `mode=run`） |
 | POST | `/api/runs/{id}/cancel` | ✅ |
 | GET | `/api/runs/{id}/artifacts/{name}` | ❌ 未做（diff 已随 `artifact.created` 事件下发） |
 
