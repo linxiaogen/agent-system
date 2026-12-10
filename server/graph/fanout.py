@@ -133,10 +133,12 @@ def workspace_context(workspace: str, limit: int = 4000) -> str:
         if not doc.is_file():
             continue
         try:
-            head = doc.read_text(encoding="utf-8", errors="replace")[:size]
+            # 不要在这里先切 [:size]：那样 _clip 看到长度没超就不会打标记了。
+            # 截断只在一个地方做，标记才有保证。
+            text = doc.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        parts.append(f"《{title} 节选》\n{_clip(head, size)}")
+        parts.append(f"《{title} 节选》\n{_clip(text, size)}")
 
     return _clip("\n\n".join(parts), limit)
 
