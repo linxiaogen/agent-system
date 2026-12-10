@@ -13,11 +13,42 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
+
+#: 兜底用的密钥形态。第一道防线是「精确匹配 LLM_API_KEY 的值」，
+#: 这条只是防别的 key 混进来（比如 agent 读到 .env 里其他服务的 token）。
+_SECRET_PATTERNS = (
+    re.compile(r"sk-[A-Za-z0-9]{16,}"),
+    re.compile(r"user_[A-Za-z0-9]{20,}"),
+)
+_REDACTED = "***"
+
+
+def redact_text(text: str) -> str:
+    """把文本里的密钥换成 ``***``。宁可多抹，也不要让 key 落到日志里。"""
+    secret = os.getenv("LLM_API_KEY")
+    if secret and secret in text:
+        text = text.replace(secret, _REDACTED)
+    for pattern in _SECRET_PATTERNS:
+        text = pattern.sub(_REDACTED, text)
+    return text
+
+
+def redact(value: Any) -> Any:
+    """递归脱敏：事件 data 里可能是任意嵌套的消息/工具入参。"""
+    if isinstance(value, str):
+        return redact_text(value)
+    if isinstance(value, dict):
+        return {key: redact(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact(item) for item in value]
+    return value
 
 
 class Event(BaseModel):
@@ -109,7 +140,9 @@ class EventBus:
             seq=self._seq,
             ts=datetime.now(timezone.utc),
             type=type_,
-            data=data,
+            # 脱敏在这里做，所有 sink（JSONL / 终端 / Web）一起受益：
+            # agent 可能读到 .env，而 llm.request 会记完整 prompt。
+            data=redact(data),
         )
         for sink in self._sinks:
             sink.emit(event)
