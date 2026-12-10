@@ -2,9 +2,10 @@
 
 用 LangGraph 从零搭的 agent，CLI + Web（Web 在 M1 之后加入）。设计见 [DESIGN.md](DESIGN.md)。
 
-**当前进度：M5** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
+**当前进度：M6** — M0（手写 ReAct + 工具 + CLI + JSONL 日志）、M1（checkpointer
 持久化）、M2（人机暂停：审批 + 反问）、M3（`Send` 扇出）、M4（supervisor + 子图
-worker）之上，加了 **custom 流 + 时间旅行**：能看每个快照，也能拨回第 N 步重跑。
+worker）、M5（custom 流 + 时间旅行）之后，加了**只读回放界面**：浏览器里看 run
+列表、事件时间线、diff 和快照历史。
 
 ---
 
@@ -143,6 +144,32 @@ worker 只给**只读工具**（list_files / read_file）：它们是调研员�
 没开 custom 流时 `get_stream_writer()` 是空写，不影响普通 `ainvoke`——所以同一份节点
 代码既能给 CLI 流式用，也能在子图里被 `ainvoke` 调。
 
+## 只读回放界面（M6）
+
+```powershell
+pip install -e ".[web]"                    # 首次要装 fastapi / uvicorn
+.\.venv\Scripts\agent.exe web --port 8000  # 默认只绑 127.0.0.1
+# 浏览器打开 http://127.0.0.1:8000
+```
+
+三栏：run 列表 / 事件时间线 / 快照历史。时间线里工具调用带耗时、写文件直接渲染
+unified diff（`+`/`-` 上色）、审批和反问各有自己的卡片；`历史快照` 面板列出 M5 的
+每一步，并给出对应的 `agent replay` 命令（只读界面不替你执行）。
+
+**只读是刻意的决定，不是还没做完。** 没有任何能发起 run 的接口——`POST /api/runs`
+直接返回 405。`run_command` 能跑任意命令，审批背后是 `interrupt()` + checkpoint，
+放到公网之前得先有鉴权和容器隔离（DESIGN.md §9/§10）。在那之前，Web 只负责「看」。
+
+| Method | Path | 作用 |
+|---|---|---|
+| GET | `/api/runs` | run 列表（新的在前，带 mode / status / 事件数） |
+| GET | `/api/runs/{id}` | 单个 run 的摘要 |
+| GET | `/api/runs/{id}/events` | SSE 回放：`Last-Event-ID` 续传、`follow=1` 追新、`debug=1` 看原文 |
+| GET | `/api/runs/{id}/history` | 快照列表（时间旅行的数据源） |
+
+**默认过滤 `llm.request` / `llm.response`**：这两个事件里是完整 prompt，可能包含
+`.env` 里的密钥，不该直接推到浏览器。排查时加 `?debug=1` 才放行。
+
 ## 测试（不需要 API key）
 
 ```powershell
@@ -171,6 +198,9 @@ server/events.py         领域事件协议：Event(seq) + EventBus + JSONL sink
 server/stream/translate.py  LangGraph 流 → 领域事件（唯一 import 框架流形状的地方）
 server/obs.py            消息序列化 + NullLogger
 server/store/checkpoints.py  AsyncSqliteSaver 开关 + 从快照读 workspace + 列历史
+server/web/runs.py       扫 data/logs 的读取层（不 import FastAPI，可直接单测）
+server/web/app.py        FastAPI 只读回放：/api/runs、SSE、/history
+server/web/static/index.html  单页前端：EventSource + 三栏
 cli/render.py            事件 → 终端渲染（不认识 LangGraph）
 cli/main.py              M0-M5 交互面（run / fanout / team / resume / history / replay）
 ```

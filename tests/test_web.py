@@ -1,0 +1,176 @@
+"""M6：只读回放 Web 层。
+
+两件事要钉住：接口能正确读到 CLI 写下的东西，以及**确实没有写入口**
+（能发起 run 的接口一个都不能有，否则审批机制没跟上就是 RCE）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from server.graph.build import build_agent
+from server.graph.state import initial_state
+from server.obs import NullLogger
+from server.store.checkpoints import open_checkpointer, thread_config
+from server.tools import build_default_tools
+from server.web.app import app
+from tests.test_graph import ScriptedModel
+
+client = TestClient(app)
+
+
+def _event(run_id: str, seq: int, type_: str, **data) -> dict:
+    return {
+        "run_id": run_id,
+        "seq": seq,
+        "ts": "2026-12-10T00:00:00.000+00:00",
+        "type": type_,
+        "data": data,
+    }
+
+
+def _write_log(log_dir: Path, run_id: str, events: list[dict]) -> None:
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with (log_dir / f"{run_id}.jsonl").open("w", encoding="utf-8") as handle:
+        for event in events:
+            handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+
+@pytest.fixture()
+def logs(tmp_path: Path, monkeypatch) -> Path:
+    log_dir = tmp_path / "logs"
+    monkeypatch.setenv("AGENT_LOG_DIR", str(log_dir))
+    monkeypatch.setenv("AGENT_DB_PATH", str(tmp_path / "agent.db"))
+    return log_dir
+
+
+def test_list_runs_summarises_logs(logs: Path) -> None:
+    _write_log(logs, "run-a", [
+        _event("run-a", 1, "run.started", mode="run", task="修 bug", model="m1"),
+        _event("run-a", 2, "run.finished"),
+    ])
+    _write_log(logs, "run-b", [
+        _event("run-b", 1, "run.started", mode="fanout", task="评审"),
+        _event("run-b", 2, "approval.requested", reason="装依赖"),
+    ])
+
+    payload = client.get("/api/runs").json()
+    assert payload["count"] == 2
+    by_id = {item["run_id"]: item for item in payload["runs"]}
+    assert by_id["run-a"]["status"] == "finished"
+    assert by_id["run-a"]["task"] == "修 bug"
+    assert by_id["run-a"]["events"] == 2
+    assert by_id["run-b"]["mode"] == "fanout"
+    assert by_id["run-b"]["status"] == "waiting", "停在审批上要显示 waiting"
+
+
+def test_unknown_run_is_404(logs: Path) -> None:
+    assert client.get("/api/runs/nope").status_code == 404
+    assert client.get("/api/runs/nope/events").status_code == 404
+    assert client.get("/api/runs/nope/history").status_code == 404
+
+
+def test_events_are_sse_frames(logs: Path) -> None:
+    _write_log(logs, "run-sse", [
+        _event("run-sse", 1, "run.started", mode="run", task="t"),
+        _event("run-sse", 2, "msg.delta", text="你好"),
+        _event("run-sse", 3, "run.finished"),
+    ])
+
+    response = client.get("/api/runs/run-sse/events")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+
+    body = response.text
+    assert "id: 1" in body and "id: 3" in body
+    assert '"type": "msg.delta"' in body
+    # SSE 帧之间必须有空行，否则浏览器不会 dispatch
+    assert "\n\n" in body
+
+
+def test_last_event_id_resumes(logs: Path) -> None:
+    _write_log(logs, "run-resume", [
+        _event("run-resume", 1, "run.started"),
+        _event("run-resume", 2, "msg.delta", text="a"),
+        _event("run-resume", 3, "msg.delta", text="b"),
+    ])
+
+    body = client.get(
+        "/api/runs/run-resume/events", headers={"Last-Event-ID": "2"}
+    ).text
+    assert "id: 3" in body
+    assert "id: 1" not in body, "带 Last-Event-ID 时不该重发旧事件"
+
+
+def test_history_returns_snapshots(logs: Path, tmp_path: Path) -> None:
+    """历史接口读的是 checkpoint 库，不需要模型。"""
+    _write_log(logs, "run-hist", [_event("run-hist", 1, "run.started", mode="run")])
+
+    db = tmp_path / "agent.db"
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+
+    async def _run() -> None:
+        async with open_checkpointer(db) as saver:
+            graph = build_agent(
+                model=ScriptedModel([_ai("done")]),
+                tools=build_default_tools(str(workspace)),
+                checkpointer=saver,
+                logger=NullLogger(),
+            )
+            await graph.ainvoke(
+                initial_state(workspace=str(workspace), max_steps=3, task="hi"),
+                config=thread_config("run-hist"),
+            )
+
+    asyncio.run(_run())
+
+    payload = client.get("/api/runs/run-hist/history").json()
+    snapshots = payload["snapshots"]
+    assert snapshots, "跑过一次就该有快照"
+    assert [item["index"] for item in snapshots] == list(range(len(snapshots)))
+    assert all(item["checkpoint_id"] for item in snapshots)
+
+
+def _ai(content: str):
+    from langchain_core.messages import AIMessage
+
+    return AIMessage(content=content)
+
+
+def test_index_is_served(logs: Path) -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "只读回放" in response.text
+
+
+def test_llm_prompts_are_filtered_by_default(logs: Path) -> None:
+    """llm.request 带完整 prompt（可能含密钥），默认不该推给浏览器。"""
+    _write_log(logs, "run-secret", [
+        _event("run-secret", 1, "run.started"),
+        _event("run-secret", 2, "llm.request", messages=[{"content": "KEY=sk-abcdef"}]),
+        _event("run-secret", 3, "msg.completed", text="hi"),
+    ])
+
+    default = client.get("/api/runs/run-secret/events").text
+    assert "sk-abcdef" not in default, "默认不该把 prompt 原文推给浏览器"
+    assert "id: 3" in default
+
+    debug = client.get("/api/runs/run-secret/events?debug=1").text
+    assert "sk-abcdef" in debug, "debug=1 时才允许看原文"
+
+
+def test_no_write_endpoints(logs: Path) -> None:
+    """只读是设计决定：任何能发起 run 的写接口都必须不存在。
+
+    405 = 路径存在但方法不允许；404 = 这个路径压根没有。两种都算「不能写」。
+    """
+    assert client.post("/api/runs", json={"task": "x"}).status_code == 405
+    for path in ("/api/runs/run-a/input", "/api/runs/run-a/cancel", "/api/runs/run-a/approve"):
+        response = client.post(path, json={})
+        assert response.status_code in {404, 405}, f"{path} 居然可以写：{response.status_code}"

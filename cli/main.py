@@ -732,6 +732,32 @@ def resume(
 
 
 @app.command()
+def web(
+    host: str = typer.Option("127.0.0.1", "--host", help="绑定地址（默认只本机）"),
+    port: int = typer.Option(8000, "--port", "-p", help="端口"),
+) -> None:
+    """启动只读回放界面：看 run 列表、事件时间线、快照历史（不能发起 run）。"""
+    try:
+        import uvicorn
+    except ImportError:
+        console.print('[red]没装 Web 依赖：pip install -e ".[web]"[/red]')
+        raise typer.Exit(code=2) from None
+
+    console.print(
+        Panel(
+            f"http://{host}:{port}\n\n"
+            "只读：run 列表、事件回放（SSE）、快照历史。\n"
+            f"数据来源：data/logs/*.jsonl 与 {DEFAULT_DB}\n"
+            "要发起 run 请用 agent run / fanout / team。",
+            title="[green]回放界面",
+            border_style="green",
+        )
+    )
+    # 注意：数据路径是相对 cwd 的，所以在仓库根目录启动
+    uvicorn.run("server.web.app:app", host=host, port=port, log_level="warning")
+
+
+@app.command()
 def doctor(
     ping: bool = typer.Option(False, "--ping", help="真的发一个小请求验证端点连通"),
 ) -> None:

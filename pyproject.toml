@@ -17,6 +17,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+# Web 回放界面（只读）。装它：pip install -e ".[web]"
+web = ["fastapi>=0.115", "uvicorn>=0.30"]
 
 [project.scripts]
 agent = "cli.main:app"
