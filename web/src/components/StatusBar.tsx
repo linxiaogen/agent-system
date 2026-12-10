@@ -31,24 +31,40 @@ export function StatusBar({
   onToggleArtifacts,
 }: Props) {
   const live = run?.status === "running";
-  const dotClass = ended
-    ? "bg-line"
-    : connected
-      ? live
-        ? "bg-accent dot-live"
-        : "bg-ok"
-      : "bg-warn";
+  const paused = run?.status === "waiting";
+
+  // 没选 run 时别显示"连接中…"和"— | ·"，那是在描述一个不存在的东西
+  if (!run) {
+    return (
+      <div className="flex h-10 shrink-0 items-center gap-3 border-b border-line px-5 text-[11.5px] text-dim">
+        <span className="text-dim/70">没有选中的 run</span>
+        <span className="ml-auto text-dim/50">左边列表点一个，或在下面发起新的</span>
+      </div>
+    );
+  }
+
+  // 状态灯要能区分「跑着」「等你操作」「结束」
+  let dotClass = "bg-line";
+  if (paused) dotClass = "bg-warn dot-live";
+  else if (live) dotClass = connected ? "bg-accent dot-live" : "bg-warn";
+  else if (!ended) dotClass = connected ? "bg-ok" : "bg-warn";
 
   return (
     <div className="flex h-10 shrink-0 items-center gap-3 border-b border-line px-5 text-[11.5px] text-dim">
-      <span className="font-mono text-[12px] text-text">{run?.run_id ?? "—"}</span>
+      <span className="font-mono text-[12px] text-text">{run.run_id}</span>
 
       <span className="h-3 w-px bg-line" />
-      <span className="tnum">
-        {run?.mode ?? ""}
+      <span className={`tnum ${paused ? "text-warn" : ""}`}>
+        {run.mode}
         <span className="text-dim/50"> · </span>
-        {run?.status ?? ""}
+        {run.status}
       </span>
+
+      {paused && (
+        <span className="rounded border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[10.5px] text-warn">
+          等你审批 / 回答
+        </span>
+      )}
 
       {budget && (
         <>

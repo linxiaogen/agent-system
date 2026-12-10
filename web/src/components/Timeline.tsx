@@ -8,6 +8,8 @@ import { ToolCard } from "./ToolCard";
 interface Props {
   blocks: Block[];
   canAct: boolean;
+  /** run 停在审批 / 反问上 */
+  waiting?: boolean;
   onDecide: (decision: "approve" | "deny") => void;
   onAnswer: (text: string) => void;
 }
@@ -29,14 +31,17 @@ function Status({ text, tone }: { text: string; tone: string }) {
   );
 }
 
-export function Timeline({ blocks, canAct, onDecide, onAnswer }: Props) {
+export function Timeline({ blocks, canAct, waiting = false, onDecide, onAnswer }: Props) {
   if (blocks.length === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 text-dim">
-        <div className="grid h-10 w-10 place-items-center rounded-xl border border-line bg-panel2 text-[15px]">
+      <div className="flex h-full flex-col items-center justify-center gap-3">
+        <div className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-panel2 text-[16px] text-dim">
           ⌘
         </div>
-        <div className="text-[12.5px]">左边选一个 run，或者登录后直接发起一个</div>
+        <div className="text-[13px] text-text/70">左边选一个 run，或者登录后直接发起一个</div>
+        <div className="text-[11.5px] text-dim/70">
+          每次运行的事件都会落到 data/logs/，这里只是回放
+        </div>
       </div>
     );
   }
@@ -67,7 +72,14 @@ export function Timeline({ blocks, canAct, onDecide, onAnswer }: Props) {
         );
 
       case "tool":
-        return <ToolCard name={block.name} args={block.args} result={block.result} />;
+        return (
+          <ToolCard
+            name={block.name}
+            args={block.args}
+            result={block.result}
+            pending={waiting && !block.result}
+          />
+        );
 
       case "approval":
         return (

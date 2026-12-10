@@ -25,7 +25,16 @@ function formatTime(iso: string | null): string {
 
 export function RunList({ runs, currentRun, onSelect }: Props) {
   if (runs.length === 0) {
-    return <div className="p-4 text-[12px] text-dim">还没有 run。</div>;
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
+        <div className="text-[12.5px] text-text/70">还没有 run</div>
+        <div className="text-[11px] leading-relaxed text-dim/70">
+          在下面的输入框发起第一个任务，
+          <br />
+          跑起来后这里会出现记录
+        </div>
+      </div>
+    );
   }
 
   return (

@@ -7,13 +7,15 @@ interface Props {
   name: string;
   args: unknown;
   result?: ToolResultData;
+  /** run 停在审批上：这张卡不是"在跑"，是"等你点头" */
+  pending?: boolean;
 }
 
 /** 超过这个长度默认折叠——一次 `dir` 或 `pytest` 的输出能占好几屏 */
-const COLLAPSE_OVER = 800;
+const COLLAPSE_OVER = 420;
 
 /** 一次工具调用：入参 + 结果，可折叠。 */
-export function ToolCard({ name, args, result }: Props) {
+export function ToolCard({ name, args, result, pending = false }: Props) {
   const [open, setOpen] = useState(true);
   const autoCollapsed = useRef(false);
 
@@ -40,6 +42,10 @@ export function ToolCard({ name, args, result }: Props) {
         <span className="font-mono text-[12px] text-text">{name}</span>
         {result ? (
           <span className={ok ? "text-ok" : "text-err"}>{ok ? "✓" : "✗"}</span>
+        ) : pending ? (
+          <span className="rounded border border-warn/40 bg-warn/10 px-1.5 text-[10.5px] text-warn">
+            等待审批
+          </span>
         ) : (
           <span className="text-[11.5px] text-dim">运行中…</span>
         )}

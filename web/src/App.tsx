@@ -24,6 +24,7 @@ export default function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   // null = 跟随内容自动决定（有产物才显示），用户点过之后才变成显式开关
   const [artifactsOverride, setArtifactsOverride] = useState<boolean | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
   const currentRef = useRef<RunSummaryRow | null>(null);
   currentRef.current = current;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -129,9 +130,10 @@ export default function App() {
   // 没产物的 run 不该白占 340px——跟着内容走，除非用户手动点过
   const artifactsVisible = artifactsOverride ?? artifacts.length > 0;
 
-  // 切 run 时：正在跑的跟着底部走，已经结束的从头开始读
+  // 切 run 时：正在跑或等你审批的跟到底部（要操作的东西在最后），已结束的从头读
   useEffect(() => {
-    stickToBottom.current = current?.status === "running";
+    stickToBottom.current =
+      current?.status === "running" || current?.status === "waiting";
     setArtifactsOverride(null);
   }, [current?.run_id, current?.status]);
 
@@ -140,8 +142,9 @@ export default function App() {
     const element = scrollRef.current;
     if (!element) return;
     const onScroll = () => {
-      stickToBottom.current =
-        element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+      const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+      stickToBottom.current = nearBottom;
+      setAtBottom(nearBottom);
     };
     element.addEventListener("scroll", onScroll, { passive: true });
     return () => element.removeEventListener("scroll", onScroll);
@@ -149,7 +152,10 @@ export default function App() {
 
   useEffect(() => {
     const element = scrollRef.current;
-    if (element && stickToBottom.current) element.scrollTop = element.scrollHeight;
+    if (element && stickToBottom.current) {
+      element.scrollTop = element.scrollHeight;
+      setAtBottom(true);
+    }
   }, [timeline.blocks]);
 
   const badge = !session
@@ -204,8 +210,8 @@ export default function App() {
         <main className="relative flex min-w-0 flex-1 flex-col">
           {/* 运行中的不确定进度条：给人的信号是"它还在动" */}
           {current?.status === "running" && (
-            <div className="h-[2px] shrink-0 overflow-hidden bg-line/25">
-              <div className="sweeper h-full w-1/4 bg-accent/70" />
+            <div className="h-[3px] shrink-0 overflow-hidden bg-line/20">
+              <div className="sweeper h-full w-1/3 bg-gradient-to-r from-transparent via-accent to-transparent" />
             </div>
           )}
           <StatusBar
@@ -236,6 +242,7 @@ export default function App() {
               <Timeline
                 blocks={timeline.blocks}
                 canAct={canAct}
+                waiting={current?.status === "waiting"}
                 onDecide={(decision) => {
                   const runId = currentRef.current?.run_id;
                   if (runId) void resume(runId, { [decision]: true });
@@ -253,6 +260,23 @@ export default function App() {
           </div>
 
           <Composer disabled={!session?.authenticated} onCreate={create} />
+
+          {/* 长任务滚上去看历史后，给一条回到底部的捷径（结论在最后） */}
+          {!atBottom && timeline.blocks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const element = scrollRef.current;
+                if (!element) return;
+                stickToBottom.current = true;
+                element.scrollTop = element.scrollHeight;
+                setAtBottom(true);
+              }}
+              className="absolute bottom-[88px] right-6 z-10 rounded-full border border-line bg-panel/95 px-3 py-1.5 text-[11.5px] text-dim shadow-lg backdrop-blur transition-colors hover:text-text"
+            >
+              ↓ 跳到结尾
+            </button>
+          )}
 
           {historyOpen && current && (
             <HistoryPanel runId={current.run_id} onClose={() => setHistoryOpen(false)} />

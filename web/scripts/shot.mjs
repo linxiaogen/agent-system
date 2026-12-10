@@ -76,7 +76,10 @@ try {
   });
   page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
   page.on("requestfailed", (request) => {
-    problems.push(`requestfailed: ${request.url()} (${request.failure()?.errorText})`);
+    const failure = request.failure()?.errorText ?? "";
+    // 我们主动关掉的 SSE 会报 ERR_ABORTED，属于正常收尾，不算页面问题
+    if (request.url().includes("/events") && failure.includes("ERR_ABORTED")) return;
+    problems.push(`requestfailed: ${request.url()} (${failure})`);
   });
 
   await page.goto(url, { waitUntil: "networkidle2", timeout: 30_000 });
@@ -98,6 +101,15 @@ try {
     .catch(() => problems.push("超时：run 列表一直是空的"));
 
   await sleep(Number(args.wait ?? 900));
+
+  if (args.scroll) {
+    await page.evaluate((where) => {
+      const scroller = document.querySelector(".scroll-fade");
+      if (!scroller) return;
+      scroller.scrollTop = where === "bottom" ? scroller.scrollHeight : 0;
+    }, String(args.scroll));
+    await sleep(400);
+  }
 
   for (const text of args.click) {
     const clicked = await page.evaluate((needle) => {
