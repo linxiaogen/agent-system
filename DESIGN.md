@@ -89,10 +89,26 @@
 
 ## 5. 图设计
 
+三张图、三份状态。下面每个都写清**状态字段 / reducer / 拓扑**，以及代码在哪儿——
+「fanout 的状态长什么样」这类问题应该能在这里查到，不用去猜。
+
+单 agent 是 M0，扇出是 M3，团队是 M4。
+
+### 5.1 单 agent（M0，`server/graph/build.py`）
+
+状态（`server/graph/state.py`）：
+
+| 字段 | 类型 | reducer | 备注 |
+|---|---|---|---|
+| `messages` | `list[AnyMessage]` | `add_messages` | 节点返回的新消息是**追加** |
+| `workspace` | `str` | 无 | 不可变配置，也放进 State 以便快照 |
+| `budget` | `Budget` | 无 | 覆盖语义：节点必须整份返回 |
+| `approvals` | `list[dict]` | 无 | gate 自己 `+ [decision]` 拼上去 |
+
 ```python
 class AgentState(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]   # reducer 是核心概念
-    approvals: list[Decision]
+    approvals: list[dict]        # 审批记录；没有 reducer，gate 自己拼
     budget: Budget
     workspace: str
 
@@ -106,6 +122,17 @@ builder.add_edge("tools", "agent")
 builder.add_edge("gate", "agent")
 
 graph = builder.compile(checkpointer=AsyncSqliteSaver(conn))
+```
+
+拓扑：
+
+```
+START → agent ─┬─(有 tool_calls)──► tools ─┐
+               │                           │
+               └─(命中危险模式)──► gate ─┬──┘
+                                          │
+                                          └──► agent（被拒绝时回去重规划）
+        tools / gate 都回到 agent，直到它不再要求工具
 ```
 
 **运行**：
@@ -139,6 +166,136 @@ await graph.ainvoke(Command(resume=decision), config=config)
 writer = get_stream_writer()
 writer({"type": "tool.call", "call_id": cid, "name": name, "args": args})
 ```
+
+### 5.2 扇出（M3，`server/graph/fanout.py`）
+
+状态：
+
+| 字段 | 类型 | reducer | 备注 |
+|---|---|---|---|
+| `task` | `str` | 无 | 总任务 |
+| `workspace` | `str` | 无 | |
+| `subtasks` | `list[str]` | 无 | planner 写一次 |
+| `findings` | `list[dict]` | **`operator.add`** | N 路各返回一条，靠 reducer 合并 |
+| `summary` | `str` | 无 | reduce 写一次 |
+
+```python
+class FanoutState(TypedDict):
+    task: str
+    workspace: str
+    subtasks: list[str]
+    findings: Annotated[list[dict], operator.add]   # ← 少了这个就"最后一个说了算"
+    summary: str
+
+builder.add_node("planner", planner)
+builder.add_node("worker", worker)
+builder.add_node("reduce", reduce)
+builder.add_edge(START, "planner")
+# planner 里 return Command(goto=[Send("worker", {...}) for ...])
+builder.add_edge("worker", "reduce")
+builder.add_edge("reduce", END)
+```
+
+拓扑：
+
+```
+START → planner ──Send×N──► worker ×N → reduce → END
+```
+
+`planner` 的返回值是 `Command(update={"subtasks": ...}, goto=[Send(...), ...])`：
+
+```python
+return Command(
+    update={"subtasks": subtasks},
+    goto=[Send("worker", {"task": ..., "subtask": sub, "index": i, "context": ctx})
+          for i, sub in enumerate(subtasks)],
+)
+```
+
+两个要点：
+
+- **发几路由运行期决定**，所以用 `Command(goto=...)` 而不是画死的条件边。
+  路数 `width = max(1, min(n, 8))`；planner 输出解析失败时降级成 1 路（`fallback=task`）。
+- `Send` 的第二个参数是 worker 的**独立输入**（不是完整 state）：每个 worker 只看到
+  自己那份 `subtask` 和同一份 `context`（工作区材料），彼此看不到对方。
+
+还有一个容易忽略的点：`operator.add` 只保证**都合并进来**，**不保证顺序**——
+并发分支写回的先后是不确定的。所以每个 worker 的返回值里带上 `index`，`reduce`
+先 `sorted(key=index)` 重排再去拼汇总 prompt：
+
+```python
+findings = sorted(state.get("findings") or [], key=lambda item: item.get("index", 0))
+```
+
+（日志里 `worker.result` 的先后顺序每次都不一样，那就是并发实锤。）
+
+`context` 是 `workspace_context()` 一次性烘好的《工作区材料》：文件树（前 60 条）
++ README / DESIGN / pyproject 各截一段，总预算 4000 字符，**每块单独截断**。
+所以 worker 看不到源码——它没有工具，这是 M3 的刻意边界（§14.1）。
+
+### 5.3 团队（M4，`server/graph/team.py`）
+
+状态：
+
+| 字段 | 类型 | reducer | 备注 |
+|---|---|---|---|
+| `task` | `str` | 无 | |
+| `workspace` | `str` | 无 | |
+| `assignments` | `list[dict]` | 无 | supervisor 本轮派出去的活 |
+| `results` | `list[dict]` | **`operator.add`** | 每个 worker 一条 |
+| `review` | `str` | 无 | 评审意见（决定 accept / revise） |
+| `summary` | `str` | 无 | 最终结论 |
+| `round` | `int` | 无 | 返工轮次，`max_rounds` 封顶（1–4） |
+
+拓扑：
+
+```
+START → supervisor ──Send×N──► worker[子图] ×N ──► supervisor ──┬─ accept → END
+          ▲                                                     │
+          └──────────── revise（reflection 回环）───────────────┘
+```
+
+`supervisor` 是**一个节点两种角色**，靠 `results` 是否为空区分：
+
+- `results == []` ⇒ 拆活，`Command(goto=[Send("worker", {...}), ...])`
+- `results != []` ⇒ 评审：够用就写 `summary` 收尾，不够就把 `review` 带上再派一轮
+
+worker 是**子图**（`build_agent` 编译出来的完整 agent⇄tools 循环，`ainvoke` 调用），
+只挂 `list_files` / `read_file` 两个只读工具——所以它能自己读源码，这是和 M3 的根本差别。
+
+### 5.4 三种模式怎么选、怎么触发
+
+CLI 是**子命令**，没有 `--mode` 参数：
+
+```powershell
+agent run    "任务" -w .                      # 单 agent，能改代码
+agent fanout "任务" -w . -n 3                 # N 路并发评审（1-8）
+agent team   "任务" -w . -n 2                 # M 个 worker 子图调研（1-4）
+```
+
+Web 是请求体里的 `mode` 字段（`POST /api/runs`）：
+
+```json
+{"task": "…", "mode": "run|fanout|team", "n": 3, "workspace": "相对路径或绝对路径"}
+```
+
+`mode` 由 `server/web/runner.py` 映射成 CLI 子命令，拼出来的 argv 是
+`[python, -m, cli.main, <mode>, <task>, -w, <workspace>]`（fanout/team 再追加 `-n`）。
+`run` 的 `n` 无意义；`fanout` 只在 1–8、`team` 只在 1–4，越界时接口层直接 **400**
+（`app.py` 里先校验，不等到子进程起来才报错）。
+
+### 5.5 失败、重试、以及审批在三种模式下的差别
+
+| | 失败时 | 会 `interrupt()` 吗 | 重试 |
+|---|---|---|---|
+| `run` | 发 `run.failed`，checkpoint 保留 | **会**（危险命令的 gate、`ask_user`） | `agent resume <run_id>` 从最后一个快照接着跑，失败点之前的步骤不重做 |
+| `fanout` | 发 `run.failed`，整张图结束 | **不会**：worker 无工具、无 gate | 只能整条重来（新 run，或 Web 上的「重试」） |
+| `team` | 同上；但撞 `max_rounds` 是**正常收尾**（结论标 `stopped`），不是失败 | **不会**：worker 只有只读工具 | 同上 |
+
+所以「fanout 分支里的审批怎么归并」这个问题不成立：**fanout / team 里根本没有审批节点**，
+审批只发生在 `run` 模式的 `gate` 上。这是刻意的——在子图里弹审批，要解决
+「哪个 worker 在等」和「批准后怎么回到那个 worker」两张状态表的同步，
+换来的收益很小。要执行类动作，就用 `run`（§14.2 记了这笔）。
 
 ---
 
@@ -358,6 +515,10 @@ Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、�
    `@testing-library/react` + `jsdom`）。
 5. **EventStore / 回放游标**：SSE 的重连靠自己重放 + `seq` 去重，没有独立的事件库，
    所以「跨 run 检索事件」做不到。
+6. **审批只在 `run` 模式里**：`fanout` 的 worker 是叶子节点（没有工具），`team` 的
+   worker 只有只读工具，所以这两条路径上根本没有 gate。要执行类动作就用 `run`
+   （差别见 §5.5）——在子图里弹审批要同步「哪个 worker 在等」和「批准后回到哪个
+   worker」，收益抵不上复杂度。
 
 ### 14.3 验收是怎么做的
 

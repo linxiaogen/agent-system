@@ -109,9 +109,14 @@ START → planner ──Send×N──► worker × N ──► reduce → END
 三路之间互不阻塞，全部到齐 reduce 才跑——这是 LangGraph 的超步（super-step）语义。
 
 **已知边界**：M3 的 worker 是**叶子节点**（一次模型调用、没有工具），只能基于
-planner 传下去的《工作区材料》（文件树 + README / DESIGN / pyproject 节选）推理。
-要让它自己读代码、跑命令，得等 M4 把 worker 换成**子图**。所以 `fanout` 适合
-「基于文档的多角度评审」，不适合「必须翻代码才能回答」的任务——那种用 `agent run`。
+planner 传下去的《工作区材料》（文件树 + README / DESIGN / pyproject 节选，4000 字符，
+每块单独截断）推理。要让它自己读代码、跑命令，得等 M4 把 worker 换成**子图**。所以
+`fanout` 适合「基于文档的多角度评审」，不适合「必须翻代码才能回答」的任务——那种用
+`agent run` 或 `team`。问 fanout 一个只能靠读源码回答的问题，它会明确告诉你
+「缺少这些信息」而不是编——这是 prompt 里写死的行为。
+
+状态字段、reducer、`Send` 的拓扑、三种模式的触发方式、失败/重试与审批的差别，
+都在 [DESIGN.md §5](DESIGN.md) 里写全了（§5.2 扇出、§5.4 模式开关、§5.5 失败与审批）。
 
 ## supervisor + 子图 worker（M4）
 
