@@ -165,6 +165,26 @@ def test_llm_prompts_are_filtered_by_default(logs: Path) -> None:
     assert "sk-abcdef" in debug, "debug=1 时才允许看原文"
 
 
+def test_legacy_log_format_is_still_readable(logs: Path) -> None:
+    """M0 早期的扁平日志没有 seq/type/data，不能因此变成「0 事件」。"""
+    _write_log(logs, "run-legacy", [
+        {"ts": "2026-12-10T01:00:00+00:00", "run_id": "run-legacy",
+         "event": "run.started", "task": "老任务", "workspace": "ws"},
+        {"ts": "2026-12-10T01:00:09+00:00", "run_id": "run-legacy",
+         "event": "run.finished", "usage": {}},
+    ])
+
+    payload = client.get("/api/runs").json()
+    item = next(row for row in payload["runs"] if row["run_id"] == "run-legacy")
+    assert item["task"] == "老任务"
+    assert item["events"] == 2, "没有 seq 时按行数算"
+    assert item["status"] == "finished"
+
+    body = client.get("/api/runs/run-legacy/events").text
+    assert "id: 1" in body and "id: 2" in body, "按行号补 seq"
+    assert '"type": "run.started"' in body
+
+
 def test_write_endpoints_are_gated(logs: Path, monkeypatch) -> None:
     """写接口存在，但必须挡在门外：没配口令 403，配了没登录 401。"""
     monkeypatch.delenv("AGENT_WEB_PASSWORD", raising=False)

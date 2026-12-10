@@ -79,15 +79,66 @@ _STATUS_BY_LAST = {
 }
 
 
+def _normalise(event: dict[str, Any], index: int) -> dict[str, Any]:
+    """把老格式的日志行补成现在的事件结构。
+
+    M0 早期的 JSONL 是扁平的 ``{"ts", "run_id", "event", "task", ...}``，
+    没有 ``seq`` / ``type`` / ``data``。升级后这些历史 run 会退化成「0 事件、
+    无任务描述」。这里按行号补一个 seq，让老日志也能正常回放。
+    """
+    if "type" in event:
+        return event
+    legacy_type = event.get("event")
+    if not legacy_type:
+        return event
+    data = {
+        key: value
+        for key, value in event.items()
+        if key not in {"ts", "run_id", "event", "seq"}
+    }
+    return {
+        "run_id": event.get("run_id"),
+        "seq": int(event.get("seq") or index + 1),
+        "ts": event.get("ts"),
+        "type": legacy_type,
+        "data": data,
+    }
+
+
+def _count_lines(path: Path) -> int:
+    """数行数（不解析 JSON）：只给没有 seq 的老日志兜底用。"""
+    total = 0
+    try:
+        with path.open("rb") as handle:
+            while True:
+                block = handle.read(1 << 20)
+                if not block:
+                    break
+                total += block.count(b"\n")
+    except OSError:
+        return 0
+    return total
+
+
 def summarise(path: Path) -> dict[str, Any]:
     """一个 run 的摘要：列表页需要的信息，一次 I/O 就够。"""
-    started = (first_event(path) or {}).get("data") or {}
+    first = first_event(path) or {}
+    if "type" in first:  # 新格式
+        started = first.get("data") or {}
+    else:  # 老格式：run.started 的字段散在顶层
+        started = {
+            key: value
+            for key, value in first.items()
+            if key not in {"ts", "run_id", "event", "seq"}
+        }
+
     tail = tail_events(path)
     last = tail[-1] if tail else None
 
     status = "unknown"
     if last:
-        status = _STATUS_BY_LAST.get(str(last.get("type")), "running")
+        kind = str(last.get("type") or last.get("event"))
+        status = _STATUS_BY_LAST.get(kind, "running")
 
     return {
         "run_id": path.stem,
@@ -95,8 +146,8 @@ def summarise(path: Path) -> dict[str, Any]:
         "task": started.get("task"),
         "model": started.get("model"),
         "workspace": started.get("workspace"),
-        # seq 是连续的，所以最后一条的 seq 就等于事件总数
-        "events": int(last.get("seq") or 0) if last else 0,
+        # 新格式 seq 连续，最后一条就是总数；老格式没有 seq，数行数兜底
+        "events": int(last.get("seq") or 0) if (last and last.get("seq")) else _count_lines(path),
         "status": status,
         "updated_at": (last or {}).get("ts"),
     }
@@ -136,7 +187,11 @@ def read_events_from(run_id: str, offset: int = 0) -> tuple[list[dict[str, Any]]
     chunk = raw[: cut + 1]
     text = chunk.decode("utf-8", errors="replace")
     events = [_loads(line) for line in text.splitlines()]
-    return [event for event in events if event is not None], offset + len(chunk)
+    normalised = [
+        _normalise(event, index)
+        for index, event in enumerate(event for event in events if event is not None)
+    ]
+    return normalised, offset + len(chunk)
 
 
 def read_events(run_id: str, after: int = 0) -> Iterator[dict[str, Any]]:
