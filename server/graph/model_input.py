@@ -18,7 +18,7 @@ def input_limit():
     把它设成模型真实窗口是最常见的错：那等于把压缩关掉，每轮都发满窗口。
     """
     window = settings_int("AGENT_CONTEXT_BUDGET",
-                          settings_int("AGENT_CONTEXT_WINDOW", 262144))
+                          settings_int("AGENT_CONTEXT_WINDOW", 524288))
     return max(1, window - settings_int("AGENT_OUTPUT_RESERVE", 4096))
 
 

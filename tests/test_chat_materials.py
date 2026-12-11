@@ -30,8 +30,8 @@ def png():
     return output.getvalue()
 
 
-@pytest.mark.parametrize(("tool_chars", "compress"), [(215_000, False), (800_000, True)])
-async def test_256k_input_boundary(tmp_path, monkeypatch, tool_chars, compress):
+@pytest.mark.parametrize(("tool_chars", "compress"), [(215_000, False), (2_000_000, True)])
+async def test_default_input_boundary(tmp_path, monkeypatch, tool_chars, compress):
     monkeypatch.delenv("AGENT_CONTEXT_WINDOW", raising=False)
     monkeypatch.delenv("AGENT_OUTPUT_RESERVE", raising=False)
     model = ScriptedModel([AIMessage(content="完成")])
@@ -44,7 +44,7 @@ async def test_256k_input_boundary(tmp_path, monkeypatch, tool_chars, compress):
     await graph.ainvoke(state)
     report = sink.of_type("context.selected")[0].data
     assert model.calls == 1 and report["estimate_before"] > 61440
-    assert report["estimate_after"] <= report["limit"] == 258048
+    assert report["estimate_after"] <= report["limit"] == 520192
     assert bool(report["changes"]) is compress
 
 
@@ -135,7 +135,7 @@ async def test_normal_chat_provider_payload_and_followups(tmp_path, monkeypatch)
         raw = log.read_text(encoding="utf-8")
         assert "data:image/" not in raw and log.with_suffix(".private").exists()
         rows = list(map(json.loads, raw.splitlines()))
-        assert all(row["data"]["limit"] == 258048 for row in rows if row["type"] == "context.selected")
+        assert all(row["data"]["limit"] == 520192 for row in rows if row["type"] == "context.selected")
         assert next(row for row in rows if row["type"] == "chat.materials")["data"]["sources"][0]["path"] == "手册.md"
 
 

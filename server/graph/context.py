@@ -169,7 +169,9 @@ def render(state: dict, folded: int) -> str:
     """把摘记渲染成一条消息。内容全是已知事实，不做推断。"""
     if not folded and not any(state[k] for k in ("goal", "files", "edited", "commands", "checks", "failures")):
         return ""
-    parts = [f"【已折叠的历史】这里原本有 {folded} 轮工具调用，已压缩成下面的摘要。"
+    # 注意措辞要**稳定**：这条消息在折叠时会被重新渲染，
+    # 每次变一个数字就会把它后面所有内容的 prefix cache 全部作废。
+    parts = ["【已折叠的历史】下面这些轮次已经压缩成摘要。"
              "需要细节时用工具重新读取，不要凭这段文字编造。"
              "如果问的是**改动之前**的历史内容（例如改之前的原始代码），"
              "而文件已经被修改过，这些内容可能已经无法还原——直接说明这一点，"
