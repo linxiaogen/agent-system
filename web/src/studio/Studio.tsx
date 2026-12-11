@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { api } from "../api";
 import { LoginForm } from "../components/LoginForm";
 import { DiffView } from "../components/DiffView";
@@ -12,6 +12,7 @@ import type { Recording, Step } from "./recording";
 import "./studio.css";
 
 const sample: Recording = featured;
+const ContextComparison = lazy(() => import("./ContextComparison"));
 type Tab = "checks" | "diff" | "context" | "tools" | "rules";
 const tabs: {id: Tab; title: string}[] = [
   {id:"checks",title:"验收"}, {id:"diff",title:"代码差异"},
@@ -70,7 +71,7 @@ function Evidence({ packet, step, tab }: { packet: Recording; step: Step; tab: T
             {s.call_id && <small> · {s.call_id}</small>}</li>)}</ul></details>
       {ctx.changes?.length ? <ul>{ctx.changes.map(c => <li key={c.call_id}>{c.tool} · 历史结果压缩约 {c.saved} token</li>)}</ul>
         : <p>本次输入完整保留。</p>}
-      {packet.context_comparison && <details><summary>同一段历史的压缩对照</summary>
+      {packet.context_comparison && <details><summary>同一段历史的离线压缩试算</summary>
         <p>用第 {packet.context_comparison.step} 轮的真实输入离线试算。可用窗口缩至 {format(packet.context_comparison.limit)}，
           估算输入从 {format(packet.context_comparison.estimate_before)} 降至 {format(packet.context_comparison.estimate_after)} token。</p>
         <ul>{packet.context_comparison.changes.map((c,i) => <li key={i}>{c.tool} · 收起历史结果，约节省 {c.saved} token</li>)}</ul>
@@ -106,7 +107,7 @@ export default function Studio() {
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const [selected,setSelected] = useState<string | null>(initialAnswer ? stepKey(initialAnswer) : null);
-  const [tab,setTab] = useState<Tab>(initialAnswer ? "rules" : "checks");
+  const [tab,setTab] = useState<Tab>(params.get("panel") === "context" ? "context" : initialAnswer ? "rules" : "checks");
   const [playing,setPlaying] = useState(false);
   const [text,setText] = useState("");
   const [login,setLogin] = useState(false);
@@ -121,6 +122,15 @@ export default function Studio() {
   const initial = versions[0];
   const version = step?.version ?? initial;
 
+  useEffect(() => {
+    const url = new URL(location.href);
+    if (tab === "context") url.searchParams.set("panel", "context");
+    else {
+      url.searchParams.delete("panel");
+      if (url.hash === "#context-comparison") url.hash = "";
+    }
+    if (url.href !== location.href) history.replaceState(history.state, "", url);
+  }, [tab]);
   useEffect(() => { void api.session().then(setSession).catch(() => {}); }, []);
   useEffect(() => {
     if (!live || !session?.authenticated) return;
@@ -236,6 +246,7 @@ export default function Studio() {
           <button key={t.id} aria-pressed={t.id === tab} onClick={() => {
             setPlaying(false);setTab(t.id); if (live && t.id === "rules") setSelected(stepKey(step));
           }}>{t.title}</button>)}</div>
+          {tab === "context" && <Suspense fallback={<p role="status">正在加载实测对照…</p>}><ContextComparison/></Suspense>}
           {tab === "rules" ? <RulesPanel key={live ? stepKey(step) : packet.id} packet={packet} step={step} live={live} onAnswered={showAnswer}/>
             : <Evidence packet={packet} step={step} tab={tab}/>}</>}
       </section>

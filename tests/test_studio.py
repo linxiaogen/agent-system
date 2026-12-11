@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 import cli.main as cli
+from scripts.export_breakout_context import replay as context_replay
 from server.graph.context import select_context
 from server.studio import case
 from server.studio.recording import events, last_capture, project
@@ -16,6 +17,18 @@ from server.tools.fs import build_fs_tools
 from server.tools.history import recall_tool_result
 from server.web.app import app
 from tests.test_graph import ScriptedModel
+
+
+def test_workbench_context_trials_match_archived_replays():
+    root = Path(__file__).resolve().parents[1]
+    experiment = root / "evals/breakout_context"
+    packet = json.loads((root / "web/src/studio/context-trials.json").read_text(encoding="utf-8"))
+    spec = json.loads((experiment / "case.json").read_text(encoding="utf-8"))
+    assert (packet["initial"], packet["task"]) == (spec["initial"], spec["followup"])
+    assert [r["label"] for r in packet["runs"]] == spec["order"]
+    for run in packet["runs"]:
+        saved = experiment / "replays" / (run["label"] + ".md")
+        assert context_replay(run) == saved.read_text(encoding="utf-8")
 
 
 def test_context_preserves_constraints_and_tool_protocol():
