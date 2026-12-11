@@ -286,3 +286,23 @@ def test_each_mode_spawns_with_right_argv(
         assert captured["n"] == n
     else:
         assert captured["n"] is None
+
+
+@pytest.mark.parametrize("mode", ["run", "team", "fanout"])
+def test_selected_files_reach_the_cli_without_starting_a_model(client, with_password, monkeypatch, tmp_path, mode):
+    monkeypatch.setenv("AGENT_WORKSPACE_ROOT", str(tmp_path))
+    (tmp_path / "source code.py").touch()
+    captured = []
+
+    def fake_spawn(run_id, argv, kind):
+        captured.extend(argv)
+        return SimpleNamespace(pid=1)
+
+    monkeypatch.setattr(runner, "_spawn", fake_spawn)
+    client.post("/api/auth/login", json={"password": PASSWORD})
+    response = client.post("/api/runs", json={"task": "调研", "mode": mode, "selected_files": ["source code.py"]})
+    if mode == "fanout":
+        assert response.status_code == 400 and not captured
+    else:
+        assert response.is_success, response.text
+        assert "--file=source code.py" in captured

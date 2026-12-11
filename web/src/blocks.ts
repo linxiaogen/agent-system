@@ -16,6 +16,7 @@ import type { RunEvent, ToolCallBrief } from "./types";
 export type Tone = "ok" | "warn" | "err" | "info";
 
 export interface ToolResultData {
+  seq?: number;
   ok: boolean;
   output: string;
   durationMs: number | null;
@@ -211,6 +212,7 @@ export function buildTimeline(events: RunEvent[]): Timeline {
         closeStream();
         const target = event.data.call_id ? byCallId.get(event.data.call_id) : undefined;
         const result: ToolResultData = {
+          ...(event.data.evidence ? {seq:id} : {}),
           ok: event.data.ok,
           output: event.data.output,
           durationMs: event.data.duration_ms,

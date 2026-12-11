@@ -150,6 +150,7 @@ def summarise(path: Path) -> dict[str, Any]:
         "mode": started.get("mode", "run"),
         "task": started.get("task"),
         "model": started.get("model"),
+        **({"has_workspace_files": True} if started.get("selected_files") else {}),
         "workspace": started.get("workspace"),
         # 新格式 seq 连续，最后一条就是总数；老格式没有 seq，数行数兜底
         "events": int(last.get("seq") or 0) if (last and last.get("seq")) else _count_lines(path),

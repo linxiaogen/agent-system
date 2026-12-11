@@ -69,7 +69,7 @@ export const api = {
   demoEvents: (runId: string) => demoEvents(runId),
   demoMode,
 
-  create: (body: { task: string; workspace: string | null; mode: RunMode; n: number | null }) =>
+  create: (body: { task: string; workspace: string | null; mode: RunMode; n: number | null; selected_files?: string[] }) =>
     request<{ run_id: string; mode: string }>("/api/runs", {
       method: "POST",
       body: JSON.stringify(body),

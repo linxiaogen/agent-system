@@ -12,13 +12,17 @@
 from __future__ import annotations
 
 import os
+import hashlib
+from uuid import uuid4
 import time
 from pathlib import Path
 
 from langchain_core.tools import BaseTool, tool
+from server.tools.materials import is_test
 
 from server.tools.base import (
     WorkspaceError,
+    DEFAULT_MAX_CHARS,
     fail,
     ok,
     rel,
@@ -57,7 +61,8 @@ def _empty_tree_message(path: str) -> str:
     return f"{path} 下没有文件"
 
 
-def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str | None = None) -> list[BaseTool]:
+def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str | None = None,
+                   selected_files: tuple[str, ...] = ()) -> list[BaseTool]:
     """为一棵工作目录构建文件工具。
 
     ``readonly=True`` 时只返回 ``list_files`` / ``read_file``：team 模式的 worker
@@ -126,8 +131,13 @@ def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str
             return fail(f"ERROR: 文件不存在：{path}", start, path=path)
         if not target.is_file():
             return fail(f"ERROR: 不是文件：{path}", start, path=path)
+        name = rel(root, target)
         try:
-            text = target.read_text(encoding="utf-8", errors="replace")
+            if name in selected_files:
+                raw = target.read_bytes()
+                text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            else:
+                text = target.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             return fail(f"ERROR: 读取失败：{exc}", start, path=path)
         if start_line < 1 or (end_line is not None and end_line < start_line):
@@ -135,6 +145,19 @@ def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str
         selected = text if start_line == 1 and end_line is None else "".join(
             text.splitlines(keepends=True)[start_line - 1:end_line]
         )
+        if name in selected_files and selected:
+            excerpt = selected[:DEFAULT_MAX_CHARS]
+            lines = excerpt.splitlines()
+            read_id = uuid4().hex[:12]
+            evidence = {
+                "kind": "test_file" if is_test(Path(name)) else "source", "id": read_id,
+                "path": name, "start": start_line, "end": start_line + len(lines) - 1,
+                "version": hashlib.sha256(raw).hexdigest(), "excerpt": "\n".join(lines),
+                "truncated": len(excerpt) < len(selected),
+            }
+            numbered = "\n".join(f"{n} | {line}" for n,line in enumerate(lines, start_line))
+            clipped = "\n[已截断，请分段读取]" if len(excerpt) < len(selected) else ""
+            return ok(f"读取凭据 {read_id} · {name}\n{numbered}{clipped}", start, path=name, evidence=evidence)
         return ok(
             truncate(selected),
             start,

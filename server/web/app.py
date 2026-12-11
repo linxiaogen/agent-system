@@ -37,6 +37,9 @@ from server.obs import is_valid_run_id, new_run_id
 from server.store.checkpoints import list_history, open_checkpointer
 from server.web import auth, runner
 from server.web import studio_memory, studio_regressions
+from server.web import workspace as workspace_browser
+from server.web import context_inspection
+from server.tools.materials import validate_files
 from server.studio.memory import DEFAULT_PROJECT, ProjectName
 from server.web import runs as runstore
 
@@ -54,6 +57,8 @@ app = FastAPI(
 
 app.include_router(studio_memory.router)
 app.include_router(studio_regressions.router)
+app.include_router(workspace_browser.router)
+app.include_router(context_inspection.router)
 
 
 @app.exception_handler(runner.CapacityError)
@@ -148,6 +153,8 @@ async def _stream(run_id: str, after: int, follow: bool, debug: bool, private_me
     idle = 0
     while True:
         events, offset = runstore.read_events_from(run_id, offset)
+        if not private_memory and any(e["type"] == "run.started" and e["data"].get("selected_files") for e in events):
+            return
         fresh = [event for event in events if int(event.get("seq") or 0) > after]
         for event in fresh:
             after = int(event.get("seq") or 0)
@@ -185,8 +192,14 @@ async def api_events(
     """
     _checked(run_id)
     # 刚起的 run 日志可能还没落盘，这时也给它开绿灯（follow 会等它写出来）
-    if not runstore.event_path(run_id).exists() and not runner.is_known(run_id):
+    path = runstore.event_path(run_id)
+    if not path.exists() and not runner.is_known(run_id):
         raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
+    authenticated = auth.authenticated(request)
+    if debug:
+        auth.require(request)
+    if not authenticated and (runstore.first_event(path) or {}).get("data", {}).get("selected_files"):
+        raise HTTPException(status_code=401, detail="登录后可查看含工作区文件的运行记录")
 
     try:
         after = int(last_event_id or request.headers.get("last-event-id") or 0)
@@ -194,7 +207,7 @@ async def api_events(
         after = 0
 
     return StreamingResponse(
-        _stream(run_id, after, follow, debug, private_memory=auth.authenticated(request)),
+        _stream(run_id, after, follow, debug, private_memory=authenticated),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -216,6 +229,7 @@ class RunRequest(BaseModel):
     workspace: str | None = None
     mode: str = "run"
     n: int | None = None
+    selected_files: list[str] = Field(default_factory=list, max_length=24)
 
 
 class ResumeRequest(BaseModel):
@@ -347,13 +361,19 @@ def api_create_run(body: RunRequest) -> dict[str, Any]:
 
     try:
         workspace = runner.resolve_workspace(body.workspace)
+        selected_files = []
+        if body.selected_files:
+            if body.mode not in {"run", "team"}:
+                raise ValueError("选文件调研请使用 run 或 team 模式")
+            selected_files = validate_files(workspace_browser.scope(body.workspace), body.selected_files)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     run_id = new_run_id()
     try:
         handle = runner.start_run(
-            task=body.task, workspace=workspace, run_id=run_id, mode=body.mode, n=n
+            task=body.task, workspace=workspace, run_id=run_id, mode=body.mode, n=n,
+            **({"selected_files":selected_files} if selected_files else {}),
         )
     except OSError as exc:  # noqa: BLE001 - 起不来要给出可读原因
         raise HTTPException(status_code=500, detail=f"启动失败：{exc}") from exc

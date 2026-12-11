@@ -30,6 +30,7 @@ import json
 import operator
 import re
 import time
+from dataclasses import dataclass, field
 from typing import Annotated, Any, TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -50,6 +51,44 @@ class TeamState(TypedDict):
     review: str
     summary: str
     round: int
+
+
+_TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
+
+
+@dataclass
+class TeamUsage:
+    """One run's provider-reported totals. A missing counter makes the receipt partial."""
+
+    tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(_TOKEN_FIELDS, 0))
+    complete: bool = True
+
+    def record(self, reply: Any) -> None:
+        meta = getattr(reply, "usage_metadata", None) or {}
+        for key in _TOKEN_FIELDS:
+            value = meta.get(key)
+            if type(value) is int and value >= 0:
+                self.tokens[key] = self.tokens.get(key, 0) + value
+            else:
+                self.complete = False
+                self.tokens.setdefault(key, 0)
+
+
+class _MeasuredModel:
+    """Count once at the model boundary, including tool decisions but excluding local budget stops."""
+
+    def __init__(self, model: Any, usage: TeamUsage):
+        self.model = model
+        self.usage = usage
+
+    def bind_tools(self, tools):
+        bound = self.model.bind_tools(tools) if hasattr(self.model, "bind_tools") else self.model
+        return _MeasuredModel(bound, self.usage)
+
+    async def ainvoke(self, messages):
+        reply = await self.model.ainvoke(messages)
+        self.usage.record(reply)
+        return reply
 
 
 WORKER_SYSTEM_PROMPT = """你是团队里的调研 worker，只对自己的那份子任务负责。
@@ -132,13 +171,14 @@ def _elapsed_ms(start: float) -> float:
     return round((time.perf_counter() - start) * 1000, 1)
 
 
-async def run_worker(graph, inputs: dict, logger, index: int) -> dict:
+async def run_worker(graph, inputs: dict, logger, index: int, *, round_no: int | None = None) -> dict:
     """独立运行 worker 子图，并把工具事件归到这名 worker。"""
-    relay = Translator(logger, worker_index=index)
+    relay = Translator(logger, worker_index=index, worker_round=round_no)
     result = {}
     async for mode, chunk in graph.astream(
         inputs,
-        config={"recursion_limit": inputs["budget"]["max_steps"] * 2 + 4},
+        config={"recursion_limit": inputs["budget"]["max_steps"] * 2 + 4,
+                "metadata": {"worker": index, **({"round": round_no} if round_no is not None else {})}},
         stream_mode=["updates", "values"],
     ):
         if mode == "values":
@@ -159,25 +199,30 @@ def build_team_agent(
     n: int = 2,
     max_rounds: int = 2,
     max_worker_steps: int = 8,
+    selected_files: tuple[str, ...] = (),
     checkpointer: Any | None = None,
-    usage: dict[str, int] | None = None,
+    usage: TeamUsage | dict[str, int] | None = None,
 ) -> Any:
     """装配 supervisor + 子图 worker 的团队图。"""
     logger = logger or NullLogger()
-    usage = usage if usage is not None else {}
+    tally = usage if isinstance(usage, TeamUsage) else TeamUsage(usage if usage is not None else {})
+    model = _MeasuredModel(model, tally)
     width = max(1, min(int(n), 4))
     rounds_cap = max(1, min(int(max_rounds), 4))
+    materials = ""
+    worker_materials = ""
+    if selected_files:
+        materials = "\n\n用户选择的材料（相对工作区的路径）：" + json.dumps(selected_files, ensure_ascii=False)
+        worker_materials = (
+            f"{materials}\n按分工用 read_file 实际读取相关材料，再依据返回的内容作答。"
+            "在每条有依据的判断后标注【读取:凭据ID:起始行-结束行】，"
+            "只引用工具实际返回的凭据 ID 和支持该判断的行号。"
+        )
 
-    def _count(reply: Any) -> None:
-        meta = getattr(reply, "usage_metadata", None) or {}
-        for key in ("input_tokens", "output_tokens", "total_tokens"):
-            usage[key] = usage.get(key, 0) + int(meta.get(key, 0) or 0)
-
-    async def _ask(system: str, human: str, *, step: str) -> str:
+    async def _ask(system: str, human: str, *, step: str, round_no: int) -> str:
         messages = [SystemMessage(content=system), HumanMessage(content=human)]
-        logger.log("llm.request", step=step, messages=[m.model_dump() for m in messages])
+        logger.log("llm.request", step=step, round=round_no, messages=[m.model_dump() for m in messages])
         reply = await model.ainvoke(messages)
-        _count(reply)
         text = str(getattr(reply, "content", reply) or "")
         logger.log("llm.response", step=step, message=text)
         return text
@@ -188,7 +233,7 @@ def build_team_agent(
     # 模型一旦决定写就直接写了。用 readonly=True 把这条边界落到代码上。
     worker_graph = build_agent(
         model=model,
-        tools=build_fs_tools(workspace, readonly=True),
+        tools=build_fs_tools(workspace, readonly=True, selected_files=selected_files),
         system_prompt=WORKER_SYSTEM_PROMPT.replace("{max_steps}", str(max_worker_steps)),
         checkpointer=None,
         logger=logger,
@@ -198,7 +243,7 @@ def build_team_agent(
         """一个 worker = 跑一次子图。这里拿到的是 Send 传进来的 payload。"""
         start = time.perf_counter()
         inputs = {
-            "messages": [HumanMessage(content=payload["brief"])],
+            "messages": [HumanMessage(content=payload["brief"] + worker_materials)],
             "workspace": workspace,
             "budget": {
                 "max_steps": max_worker_steps,
@@ -208,7 +253,9 @@ def build_team_agent(
             },
             "approvals": [],
         }
-        result = await run_worker(worker_graph, inputs, logger, payload["index"])
+        result = await run_worker(
+            worker_graph, inputs, logger, payload["index"], round_no=payload["round"]
+        )
 
         messages = result.get("messages") or []
         text = str(messages[-1].content) if messages else ""
@@ -241,10 +288,10 @@ def build_team_agent(
         if not results:
             start = time.perf_counter()
             feedback = state.get("review") or ""
-            human = f"任务：{state['task']}"
+            human = f"任务：{state['task']}{materials}"
             if feedback:
                 human += f"\n\n上一轮被指出：{feedback}\n请针对性地重新分工。"
-            text = await _ask(SUPERVISOR_PLAN_PROMPT.format(n=width), human, step="supervisor-plan")
+            text = await _ask(SUPERVISOR_PLAN_PROMPT.format(n=width), human, step="supervisor-plan", round_no=round_no)
             assignments = normalise_assignments(
                 extract_json(text), task=state["task"], limit=width
             )
@@ -274,10 +321,17 @@ def build_team_agent(
             f"分工：{item['brief']}\n结论：{item['text']}"
             for item in ordered
         )
+        review_prompt = SUPERVISOR_REVIEW_PROMPT
+        if selected_files:
+            review_prompt += (
+                "\n汇总时，在有依据的每条判断后保留 worker 给出的【读取:凭据ID:起始行-结束行】。"
+                "引用须与该判断对应，保留原凭据和行号，缺少依据的判断注明待核实。"
+            )
         text = await _ask(
-            SUPERVISOR_REVIEW_PROMPT,
+            review_prompt,
             f"任务：{state['task']}\n\n已有结论：\n{body}",
             step="supervisor-review",
+            round_no=round_no,
         )
         verdict = extract_json(text) or {}
         decision = str(verdict.get("verdict") or "accept").lower()

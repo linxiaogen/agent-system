@@ -85,15 +85,20 @@ def make_call_model(
         window = settings_int("AGENT_CONTEXT_WINDOW", 65536)
         reserve = settings_int("AGENT_OUTPUT_RESERVE", 4096)
         messages, context = select_context(messages, schema_tokens, max(1, window - reserve))
-        logger.log("context.selected", step=budget["steps_used"], **context)
+        selection = logger.log("context.selected", step=budget["steps_used"], **context)
         if not context["fits"]:
             reason = "必要上下文已超过输入窗口，请缩小任务范围或调整上下文配置。"
             get_stream_writer()({"type": "budget.exhausted", "reason": reason})
             return {"messages": [AIMessage(content=reason)], "budget": budget}
 
+        # Link the private snapshot to this selection even when workers share a step.
+        metadata = (config or {}).get("metadata", {})
+        attribution = {k: metadata[k] for k in ("worker", "round") if type(metadata.get(k)) is int}
         logger.log(
             "llm.request",
             step=budget["steps_used"],
+            context_seq=getattr(selection, "seq", None),
+            **attribution,
             messages=dump_messages(messages),
         )
         reply = await model.ainvoke(messages)

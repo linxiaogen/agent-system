@@ -1,0 +1,58 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { RunEvent } from "../types";
+import { ContextInspector, ContextSnapshot } from "./ContextInspector";
+
+describe("上下文检查器", () => {
+  const events: RunEvent[] = [{
+    run_id: "demo", seq: 1, ts: "", type: "llm.request",
+    data: { messages: [{ content: "private snapshot" }] },
+  }];
+  it.each([
+    { authenticated: false, demo: false, text: "登录后" },
+    { authenticated: false, demo: true, text: "演示回放" },
+    { authenticated: true, demo: true, text: "演示回放" },
+  ])("访客或演示只显示可用性说明 %#", ({ authenticated, demo, text }) => {
+    const html = renderToStaticMarkup(
+      <ContextInspector runId="demo" events={events} authenticated={authenticated} demo={demo} />,
+    );
+    expect(html).toContain(text);
+    expect(html).not.toContain("private snapshot");
+    expect(html).not.toContain("正在读取");
+  });
+
+  it("按实际顺序展示提问、调用参数、文件输出及可归属的原文", () => {
+    const html = renderToStaticMarkup(<ContextSnapshot snapshot={{
+      seq: 9, requests: [{ seq: 1, text: "看一下 a.py" }], selected_files: ["a.py", "unread.py"],
+      selection: { estimate_before: 900, estimate_after: 300 },
+      messages: [
+        { role: "human", content: "看一下 a.py", form: "original" },
+        { role: "ai", content: "", form: "original",
+          tool_calls: [{ id: "tool-1", name: "read_file", args: { path: "a.py" } }] },
+        { role: "tool", name: "read_file", call_id: "tool-1", path: "a.py",
+          content: "压缩后的内容", original_output: "<script>原始工具正文</script>", form: "compressed" },
+      ],
+    }} />);
+    expect(html).toContain("截至本次调用的用户请求");
+    expect(html).toContain("启动时选择的文件（2）");
+    expect(html).toContain("unread.py");
+    expect(html).toContain("模型输入");
+    expect(html.indexOf("用户请求</strong>")).toBeLessThan(html.indexOf("助手消息"));
+    expect(html.indexOf("助手消息")).toBeLessThan(html.indexOf("读文件输出"));
+    for (const part of ["未压缩", "已压缩", "查看压缩前", "压缩后的内容", "tool-1", "a.py"])
+      expect(html).toContain(part);
+    expect(html).toContain("&lt;script&gt;");
+  });
+
+  it("缺少快照或压缩记录时明确显示信息缺口", () => {
+    const empty = { seq: 2, requests: [], selected_files: [], selection: null };
+    expect(renderToStaticMarkup(<ContextSnapshot snapshot={{ ...empty, messages: null }} />))
+      .toContain("没有保存输入消息快照");
+    const html = renderToStaticMarkup(<ContextSnapshot snapshot={{ ...empty,
+      messages: [{ role: "human", name: "project_memory", content: "项目约定", form: "unknown" }],
+    }} />);
+    expect(html).toContain("项目记忆");
+    expect(html).toContain("压缩状态未知");
+    expect(html).not.toContain("未压缩");
+  });
+});

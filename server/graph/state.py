@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, TypedDict
+from typing import Annotated, NotRequired, TypedDict
 
 from langchain_core.messages import AnyMessage, HumanMessage
 from langgraph.graph.message import add_messages
@@ -35,6 +35,7 @@ class AgentState(TypedDict):
 
     messages: Annotated[list[AnyMessage], add_messages]
     workspace: str
+    selected_files: NotRequired[list[str]]
     budget: Budget
     approvals: list[dict]
     """审批记录。没有 reducer：gate 节点自己把新记录拼上去（DESIGN.md §5）。"""

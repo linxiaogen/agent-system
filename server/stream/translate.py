@@ -45,9 +45,14 @@ class Translator:
     ``worker.tool.call`` / ``worker.tool.result``，其余一律不发。
     """
 
-    def __init__(self, bus: EventBus, *, worker_index: int | None = None) -> None:
+    def __init__(
+        self, bus: EventBus, *, worker_index: int | None = None, worker_round: int | None = None
+    ) -> None:
         self.bus = bus
         self.worker_index = worker_index
+        self.worker_fields = {"worker": worker_index}
+        if worker_round is not None:
+            self.worker_fields["round"] = worker_round
         self.usage: dict[str, int] = {
             "input_tokens": 0,
             "output_tokens": 0,
@@ -150,7 +155,7 @@ class Translator:
         if self.worker_index is not None:
             # 子图：只把工具调用发出去，正文留给 team.worker 汇总
             for call in calls:
-                self.bus.emit("worker.tool.call", worker=self.worker_index, **call)
+                self.bus.emit("worker.tool.call", **self.worker_fields, **call)
             return
 
         self.bus.emit(
@@ -176,13 +181,17 @@ class Translator:
         payload = {
             "call_id": getattr(message, "tool_call_id", None),
             "name": getattr(message, "name", None),
-            "ok": bool(artifact.get("ok", not output.startswith("ERROR:"))),
+            "ok": bool(artifact.get("ok", getattr(message, "status", None) != "error" and not output.startswith("ERROR:"))),
             "output": output,
             "duration_ms": artifact.get("duration_ms"),
         }
+        if artifact.get("evidence"):
+            payload["evidence"] = artifact["evidence"]
 
         if self.worker_index is not None:
-            self.bus.emit("worker.tool.result", worker=self.worker_index, **payload)
+            if "path" in artifact:
+                payload["path"] = artifact["path"]
+            self.bus.emit("worker.tool.result", **self.worker_fields, **payload)
             return
 
         if payload["name"] == "run_command":
