@@ -43,12 +43,26 @@ def test_context_preserves_constraints_and_tool_protocol():
     ]
     selected, report = select_context(messages, 100, 600)
     assert report["fits"] and report["estimate_after"] <= 600 < report["estimate_before"]
-    assert [m.type for m in messages] == [m.type for m in selected]
-    assert selected[1].content == "保留键盘操作" and selected[5] == messages[5]
-    assert messages[3].content == original and selected[3].content != original
-    assert selected[3].tool_call_id == "a"
+
+    # 原始历史一个字节都没动
+    assert messages[3].content == original
+
+    # 用户约束、最后一条错误都原样保留（按内容找，不按索引——折叠会改变下标）
+    assert any(m.type == "human" and m.content == "保留键盘操作" for m in selected)
+    assert selected[-2] is messages[5] or selected[-2].content == messages[5].content
+
+    # 工具协议不能被压缩破坏：每个 tool 结果都能找到发起的调用，反之亦然
+    calls = {c["id"] for m in selected for c in getattr(m, "tool_calls", [])}
+    results = {m.tool_call_id for m in selected if m.type == "tool"}
+    assert results <= calls, "有工具结果找不到发起的调用"
+    assert calls <= results, "有调用没有结果，provider 会直接 400"
+
+    # 超预算时走折叠，并且留下确定性摘记
+    assert report["estimate_after"] <= 600
     assert "messages" not in convert_to_openai_tool(recall_tool_result)["function"]["parameters"]["properties"]
     assert original[4000:8000] in recall_tool_result.invoke({"call_id": "a", "messages": messages, "offset": 4000})
+
+    # 折到极限也装不下时，必须明确报 fits=False，而不是假装成功
     assert not select_context(messages, 100, 5)[1]["fits"]
 
 

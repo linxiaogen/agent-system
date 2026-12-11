@@ -79,6 +79,9 @@ export interface Budget {
   maxSteps: number;
   tokensUsed: number;
   maxTokens: number;
+  /** 本轮实际发出的输入 token（压缩后）。老日志没有这两个字段 */
+  contextTokens?: number;
+  contextLimit?: number;
 }
 
 export interface Timeline {
@@ -314,6 +317,8 @@ export function buildTimeline(events: RunEvent[]): Timeline {
           maxSteps: event.data.max_steps,
           tokensUsed: event.data.tokens_used,
           maxTokens: event.data.max_tokens,
+          contextTokens: event.data.context_tokens,
+          contextLimit: event.data.context_limit,
         };
         break;
       }

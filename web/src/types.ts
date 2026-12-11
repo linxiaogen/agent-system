@@ -149,7 +149,16 @@ export interface AskRequested extends Base {
 
 export interface BudgetUpdated extends Base {
   type: "budget.updated";
-  data: { step: number; max_steps: number; max_tokens: number; tokens_used: number };
+  data: {
+    step: number;
+    max_steps: number;
+    max_tokens: number;
+    tokens_used: number;
+    /** 这一轮实际发出去的输入（压缩后）；老日志没有 */
+    context_tokens?: number;
+    /** 这一轮的输入预算 */
+    context_limit?: number;
+  };
 }
 
 export interface BudgetExhausted extends Base {

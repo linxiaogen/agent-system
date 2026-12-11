@@ -88,6 +88,21 @@ export function StatusBar({
           <span className="tnum whitespace-nowrap font-mono">
             step {budget.step}/{budget.maxSteps}
           </span>
+          {/* 这一轮实际发出去多少 / 预算多少：快压满时变色，免得"聊到突然卡住" */}
+          {budget.contextTokens != null && budget.contextLimit ? (
+            <span
+              className={`tnum whitespace-nowrap font-mono ${
+                budget.contextTokens / budget.contextLimit >= 0.9
+                  ? "text-warn"
+                  : budget.contextTokens / budget.contextLimit >= 0.7
+                    ? "text-text/80"
+                    : "text-dim/80"
+              }`}
+              title={`第 ${budget.step} 轮输入约 ${Math.round(budget.contextTokens / 1000)}k / 预算 ${Math.round(budget.contextLimit / 1000)}k`}
+            >
+              ctx {Math.round(budget.contextTokens / 1000)}k/{Math.round(budget.contextLimit / 1000)}k
+            </span>
+          ) : null}
           <span className="tnum whitespace-nowrap font-mono text-dim/80">{budget.tokensUsed} tok</span>
         </span>
       )}

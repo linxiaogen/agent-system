@@ -40,6 +40,13 @@ class AgentState(TypedDict):
     approvals: list[dict]
     """审批记录。没有 reducer：gate 节点自己把新记录拼上去（DESIGN.md §5）。"""
 
+    digest: NotRequired[dict]
+    """被折叠掉的历史的确定性摘记（目标 / 读过 / 改过 / 执行过 / 失败过）。
+
+    没有 reducer：每次压缩返回整份新的。它让"发给模型的上下文"有界，
+    而会话本身仍然完整地留在 ``messages`` 里。
+    """
+
 
 def initial_state(
     *,
@@ -63,4 +70,5 @@ def initial_state(
             "tokens_used": 0,
         },
         "approvals": [],
+        "digest": {},
     }

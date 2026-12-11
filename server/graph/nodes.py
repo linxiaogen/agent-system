@@ -20,7 +20,7 @@ from langgraph.types import interrupt
 
 from server.graph.policy import approval_reason, decision_status, pending_tool_calls
 from server.graph.context import select_context
-from server.graph.model_input import input_limit, invoke_recorded
+from server.graph.model_input import compact_target, input_limit, invoke_recorded
 from server.graph.state import AgentState
 from server.obs import dump_message
 
@@ -39,6 +39,14 @@ SYSTEM_PROMPT = """你是一个在本地工作区里干活的工程 agent。
 
 _STOP_STEPS = "已达到步数上限，停止执行。以下是当前进度，未完成的请继续下一轮。"
 _STOP_TOKENS = "已达到 token 预算上限，停止执行。以下是当前进度，未完成的请继续下一轮。"
+
+
+class ContextOverflow(RuntimeError):
+    """压缩之后仍然装不下预算。
+
+    刻意抛出而不是往对话里塞一句提示：那句提示会被 checkpoint 收下，
+    每失败一次历史就多两条消息，越过不去越死。
+    """
 
 
 def _stop_reason(budget: dict) -> str | None:
@@ -84,12 +92,19 @@ def make_call_model(
 
         prompt = system_prompt.replace("__WORKSPACE__", state["workspace"])
         messages = [SystemMessage(content=prompt), *state["messages"]]
-        messages, context = select_context(messages, schema_tokens, input_limit())
+        messages, context = select_context(
+            messages, schema_tokens, input_limit(),
+            target=compact_target(), digest=state.get("digest") or {},
+        )
         selection = logger.log("context.selected", step=budget["steps_used"], **context)
         if not context["fits"]:
-            reason = "必要上下文已超过输入窗口，请缩小任务范围或调整上下文配置。"
-            get_stream_writer()({"type": "budget.exhausted", "reason": reason})
-            return {"messages": [AIMessage(content=reason)], "budget": budget}
+            # 不要再往 thread 里塞一句"超窗口"：那句话会被 checkpoint 收下，
+            # 每试一次多两条消息，会话就永久卡死了（真踩过）。直接让这次 run 失败，
+            # 历史一个字节都不动，用户还能换个更小的任务重试。
+            raise ContextOverflow(
+                f"必要上下文 {context['estimate_after']} tokens 超过预算 {context['limit']}，"
+                "压缩后仍然装不下。请缩小任务范围，或调大 AGENT_CONTEXT_BUDGET。"
+            )
 
         # Link the private snapshot to this selection even when workers share a step.
         metadata = (config or {}).get("metadata", {})
@@ -108,6 +123,9 @@ def make_call_model(
                 "max_steps": budget["max_steps"],
                 "tokens_used": budget["tokens_used"],
                 "max_tokens": budget["max_tokens"],
+                # 这一轮实际发出去多少、预算多少：让"离失控还有多远"看得见
+                "context_tokens": context["estimate_after"],
+                "context_limit": context["limit"],
             }
         )
         logger.log(
@@ -116,7 +134,7 @@ def make_call_model(
             message=dump_message(reply),
             usage=dict(usage) if usage else None,
         )
-        return {"messages": [reply], "budget": budget}
+        return {"messages": [reply], "budget": budget, "digest": context["digest"]}
 
     return call_model
 
