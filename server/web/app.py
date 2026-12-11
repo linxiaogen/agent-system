@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 from server.obs import is_valid_run_id, new_run_id
 from server.store.checkpoints import list_history, open_checkpointer
 from server.web import auth, runner
-from server.web import studio_memory
+from server.web import studio_memory, studio_regressions
 from server.studio.memory import DEFAULT_PROJECT, ProjectName
 from server.web import runs as runstore
 
@@ -53,6 +53,7 @@ app = FastAPI(
 
 
 app.include_router(studio_memory.router)
+app.include_router(studio_regressions.router)
 
 
 @app.exception_handler(runner.CapacityError)
@@ -236,13 +237,13 @@ def api_session(request: Request) -> dict[str, Any]:
 
 
 @app.post("/api/studio/runs", dependencies=[Depends(auth.require)])
-def start_studio_run(project: ProjectName = DEFAULT_PROJECT, dispatch: bool = False) -> dict:
+def start_studio_run(project: ProjectName = DEFAULT_PROJECT, dispatch: bool = False, challenge: bool = False) -> dict:
     import os
     import shutil
-    if not os.getenv("LLM_API_KEY") or not shutil.which("node"):
+    if (not challenge and not os.getenv("LLM_API_KEY")) or not shutil.which("node"):
         raise HTTPException(503, "实时修复需要配置模型并安装 Node.js。")
     run_id = new_run_id()
-    runner.start_studio(run_id, project, dispatch=dispatch)
+    runner.start_studio(run_id, project, dispatch=dispatch, challenge=challenge)
     return {"run_id": run_id}
 
 
@@ -416,10 +417,19 @@ def api_resume_run(run_id: str, body: ResumeRequest) -> dict[str, Any]:
             path = runstore.event_path(run_id)
             started = runstore.first_event(path) or {}
             if started.get("data", {}).get("breakout_dispatch"):
-                if body.answer is not None:
-                    raise HTTPException(400, "请选择批准或拒绝派单")
                 if runner.is_running(run_id) or runstore.summarise(path)["status"] != "waiting":
                     raise HTTPException(409, "这次派单当前没有待处理的审批")
+                choosing = started["data"].get("challenge_project") and studio_recording(run_id).get("question")
+                if choosing:
+                    from server.studio.regressions import valid_sequence
+                    if not valid_sequence(body.answer):
+                        raise HTTPException(400, "请先选择碰撞顺序")
+                elif body.answer is not None:
+                    raise HTTPException(400, "请选择批准或拒绝派单")
+                elif body.approve and started["data"].get("challenge_project"):
+                    import os
+                    if not os.getenv("LLM_API_KEY"):
+                        raise HTTPException(503, "请配置模型后再批准修复")
             handle = runner.resume_run(
                 run_id, approve=body.approve, deny=body.deny, answer=body.answer
             )

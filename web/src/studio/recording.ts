@@ -45,6 +45,14 @@ export interface MemoryNote {
   id: string; text: string; enabled: boolean; revision: number; source_run: string | null; updated_at: string;
 }
 
+export interface CollisionCase {
+  id: string | null;
+  project: string;
+  name: string;
+  sequence: string;
+  expected: number[];
+}
+
 export interface Recording {
   id: string;
   status: string;
@@ -54,6 +62,7 @@ export interface Recording {
   usage: {input_tokens: number; output_tokens: number};
   error?: string;
   question?: string;
+  challenge?: {project: string; problem?: CollisionCase; conclusion?: string};
   dispatch?: {worker: string; task: string; file: string; status: "pending" | "approved" | "denied"};
   rule_docs?: Record<string, string>;
   project_memory?: {project: string; notes: MemoryNote[]};
@@ -74,6 +83,6 @@ export function stepTitle(step: Step, index: number) {
   if (step.kind === "rules.retrieved") return "检索项目规则";
   if (step.kind === "rules.answered") return step.error ? "问答未完成" : "回答规则问题";
   if (step.kind === "workspace.version") return "修改 game.js";
-  if (index === 0) return "复现计分异常";
+  if (index === 0) return step.checks?.every(c => c.ok) ? "内置验收通过" : "复现计分异常";
   return step.checks?.every(c => c.ok) ? "独立验收通过" : "独立验收失败";
 }

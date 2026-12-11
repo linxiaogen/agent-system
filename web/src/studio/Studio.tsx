@@ -5,6 +5,7 @@ import { DiffView } from "../components/DiffView";
 import type { Session } from "../types";
 import featured from "./featured.json";
 import GamePreview from "./GamePreview";
+import ChallengePanel from "./ChallengePanel";
 import RulesPanel from "./RulesPanel";
 import ProjectMemory from "./ProjectMemory";
 import { milestones, stepKey, stepTitle } from "./recording";
@@ -162,6 +163,10 @@ export default function Studio() {
     setPlaying(false); setSelected(stepKey(steps[i]!));
     if (!compareVersion || tab !== "rules") setTab(evidenceTab(steps[i]));
   }
+  function showDiff(id: string) {
+    const i = steps.map(s => s.kind === "workspace.version" && s.version === id).lastIndexOf(true);
+    if (i >= 0) choose(i);
+  }
   async function showAnswer(id: string, focus: boolean) {
     const data = await request<Recording>(`/api/studio/runs/${encodeURIComponent(live!)}`);
     setPacket(data); refresh(n => n+1);
@@ -170,11 +175,12 @@ export default function Studio() {
       setSelected(answer ? stepKey(answer) : null); setPlaying(false); setTab("rules");
     }
   }
-  async function start(dispatch = false) {
+  async function start(dispatch = false, challenge = false) {
     if (!session?.authenticated) {setLogin(true); return;}
     setBusy(true); setError("");
     try {
-      const data = await request<{run_id:string}>(`/api/studio/runs?project=${encodeURIComponent(project)}&dispatch=${dispatch}`,"POST");
+      const name = packet?.project_memory?.project ?? project;
+      const data = await request<{run_id:string}>(`/api/studio/runs?project=${encodeURIComponent(live ? name : project)}&dispatch=${dispatch}&challenge=${challenge}`,"POST");
       location.assign(`?studioRun=${encodeURIComponent(data.run_id)}${memoryOpen ? "&memory=1" : ""}`);
     } catch(e) {setError(String(e)); setBusy(false);}
   }
@@ -248,6 +254,14 @@ export default function Studio() {
             const at = steps.findIndex(s => s.version === v && s.kind === "verification.finished");
             if (at >= 0) choose(at, true);
           }}><code>v{i}</code> {i === 0 ? "初始" : "修改后"}</button>)}</div></div>
+        {!packet?.challenge && <div className="challenge-launch"><button className="studio-secondary"
+          disabled={busy || Boolean(session && !session.write_enabled)} onClick={() => start(false,true)}>给 Agent 出题</button></div>}
+        {live && packet?.project_memory && version && (packet.challenge
+          ? <ChallengePanel key={packet.id} packet={packet} version={version}
+              onDispatch={() => {setSelected(null); setPacket(p => p && {...p, status:"running"}); refresh(n => n+1);}}
+              onDiff={showDiff}/>
+          : <details className="collision-saved"><summary>项目回归用例</summary>
+              <ChallengePanel packet={packet} version={version} onDiff={showDiff}/></details>)}
       </section>
       <section className="studio-timeline">
         <div className="studio-section-title"><h2>修复过程</h2>{steps.length > 1 && !live &&
@@ -259,7 +273,7 @@ export default function Studio() {
             s.checks ? `${s.checks.filter(c => c.ok).length} / ${s.checks.length} 项通过` : "game.js · 文件差异")}</small></span>
           <span className="studio-time" title="距首次验收">{elapsedLabel(steps[0]!.time, s.time)}</span>
         </button></li>)}</ol>
-        {live && <p className="studio-run-status" aria-live="polite">{statusLabel[packet?.status ?? "running"]} {selected !== null && <button onClick={() => setSelected(null)}>跟随最新步骤</button>}</p>}
+        {live && <p className="studio-run-status" aria-live="polite">{packet?.challenge && packet.question ? "等待选择碰撞题目" : statusLabel[packet?.status ?? "running"]} {selected !== null && <button onClick={() => setSelected(null)}>跟随最新步骤</button>}</p>}
         {packet?.error && <p className="studio-error">{packet.error}</p>}
         {step && packet && <><div className="studio-tabs" role="group" aria-label="步骤证据">{tabs.map(t =>
           <button key={t.id} aria-pressed={t.id === tab} onClick={() => {
@@ -270,8 +284,8 @@ export default function Studio() {
             : <Evidence packet={packet} step={step} tab={tab}/>}</>}
       </section>
     </div>
-    {live && packet?.status === "paused" && packet.question && <p>{packet.question}</p>}
-    {live && !packet?.dispatch && (packet?.status === "finished" || (packet?.status === "paused" && packet.question)) && <form className="studio-followup" onSubmit={e => {e.preventDefault();void send();}}>
+    {live && !packet?.challenge && packet?.status === "paused" && packet.question && <p>{packet.question}</p>}
+    {live && !packet?.challenge && !packet?.dispatch && (packet?.status === "finished" || (packet?.status === "paused" && packet.question)) && <form className="studio-followup" onSubmit={e => {e.preventDefault();void send();}}>
       <input name="message" autoComplete="off" aria-label={packet.status === "paused" ? "回答 Agent" : "继续修改游戏规则"}
         placeholder={packet.status === "paused" ? "输入回答…" : "继续修改这一版的游戏规则…"} value={text} onChange={e => setText(e.target.value)}/>
       <button disabled={busy || !text.trim()}>发送</button></form>}

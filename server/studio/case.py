@@ -30,32 +30,40 @@ def workspace_for(run_id: str) -> Path:
     return root / ".studio-work" / run_id
 
 
-def prepare(run_id: str) -> Path:
+def prepare(run_id: str, *, challenge: bool = False) -> Path:
     workspace = workspace_for(run_id)
     workspace.mkdir(parents=True, exist_ok=False)
-    shutil.copyfile(ASSETS / "game.js", workspace / "game.js")
+    shutil.copyfile(ASSETS / ("challenge.js" if challenge else "game.js"), workspace / "game.js")
     return workspace
 
 
-def verify(source: str) -> list[dict]:
+def verify(source: str, problem: dict | None = None) -> list[dict]:
     node = shutil.which("node")
     if not node:
         raise RuntimeError("实时案例验收需要 Node.js。")
     if len(source.encode("utf-8")) > 64_000:
         raise ValueError("案例文件超过 64 KB")
+    command = [node, "--max-old-space-size=48", str(ASSETS / "verify.cjs")]
+    if problem:
+        command.append(problem["sequence"])
     process = subprocess.run(
-        [node, "--max-old-space-size=48", str(ASSETS / "verify.cjs")],
+        command,
         input=source, encoding="utf-8", capture_output=True, timeout=5, check=True,
         env={k: os.environ[k] for k in ("SystemRoot", "WINDIR") if k in os.environ},
     )
-    return json.loads(process.stdout)
+    checks = json.loads(process.stdout)
+    if problem:
+        steps = [c for c in checks if c["id"].startswith("collision-")]
+        for step, expected in zip(steps, problem["expected"], strict=True):
+            step.update(expected=expected, ok=step["actual"] == expected)
+    return checks
 
 
-def case_tools(workspace: Path, handbook: Handbook | None = None, bus=None, *, dispatch: bool = False):
+def case_tools(workspace: Path, handbook: Handbook | None = None, bus=None, *, dispatch: bool = False, problem=None):
     @tool
     def verify_game() -> str:
         """运行独立行为验收，返回各用例期望值与实测值。"""
-        checks = verify((workspace / "game.js").read_text(encoding="utf-8"))
+        checks = verify((workspace / "game.js").read_text(encoding="utf-8"), problem)
         status = "PASS" if all(c["ok"] for c in checks) else "ERROR: 用例失败"
         return status + "\n" + json.dumps(checks, ensure_ascii=False)
 
@@ -99,6 +107,6 @@ class Capture:
                          diff=unified_diff("game.js", prior, source) if prior is not None else "")
             self.previous = source
             self.verified = False
-        checks = await asyncio.to_thread(verify, source)
+        checks = await asyncio.to_thread(verify, source, state.get("problem"))
         self.bus.log("verification.finished", version=version, suite="breakout-v1", checks=checks)
         self.verified = True
