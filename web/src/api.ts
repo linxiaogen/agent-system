@@ -2,7 +2,7 @@ import { demoEvents, demoMode, loadDemo } from "./demo";
 import type { RunMode, RunSummaryRow, Session } from "./types";
 
 /** 出错时把后端的 detail 抛出来，方便直接显示 */
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     headers: init?.body ? { "Content-Type": "application/json" } : undefined,
     ...init,

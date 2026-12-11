@@ -68,8 +68,9 @@ def case_tools(workspace: Path, handbook: Handbook | None = None, bus=None):
             result = handbook.search(question[:500])
             bus.log("rules.retrieved", search=result)
             ids = ",".join(h["id"] for h in result["hits"])
-            return (f"规则 {result['revision']} §{ids} 问题 {result['query_id']}\n"
-                    + json.dumps(result, ensure_ascii=False))
+            header = (f"规则 {result['revision']} §{ids} 问题 {result['query_id']}"
+                      if ids else "本次检索未命中手册条款，没有可引用的条款编号。")
+            return header + "\n" + json.dumps(result, ensure_ascii=False)
 
         tools.append(search_rules)
     return tools

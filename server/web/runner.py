@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.obs import is_valid_run_id
+from server.studio.memory import DEFAULT_PROJECT
 
 #: 仓库根：CLI 用 ``python -m cli.main`` 起，cwd 必须是这里（data/ 是相对路径）
 #:
@@ -145,8 +146,9 @@ MODE_LIMITS: dict[str, tuple[int, int] | None] = {
 MODE_DEFAULT_N = {"fanout": 3, "team": 2}
 
 
-def start_studio(run_id: str) -> Handle:
-    return _spawn(run_id, [sys.executable, "-m", "cli.main", "studio", "--run-id", run_id], "studio")
+def start_studio(run_id: str, project: str = DEFAULT_PROJECT) -> Handle:
+    return _spawn(run_id, [sys.executable, "-m", "cli.main", "studio", "--run-id", run_id,
+                          f"--project={project}"], "studio")
 
 
 def start_run(

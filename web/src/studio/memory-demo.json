@@ -1,0 +1,17 @@
+[
+  {
+    "run": "memory-demo-2",
+    "project": "打砖块",
+    "received": [
+      {
+        "text": "新玩法要支持触屏",
+        "source_run": "memory-demo-1"
+      }
+    ]
+  },
+  {
+    "run": "memory-demo-3",
+    "project": "独立试玩",
+    "received": []
+  }
+]

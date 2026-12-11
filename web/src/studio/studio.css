@@ -185,6 +185,18 @@ body:has(.rule-drawer[open]) {overflow:hidden}
 .rule-source .rule-highlight {border-left-color:var(--accent); background:#eeecff}
 .rule-source mark {background:transparent; color:inherit}
 .rule-notice {padding:16px}
+.memory-toggle {margin:0 0 10px}
+.memory-toggle button {padding:5px 10px; border:1px solid var(--edge); border-radius:6px; background:white; color:var(--accent);font-size:14px}
+.studio-memory {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px;
+  margin-bottom:16px;padding:16px;border:1px solid var(--edge);background:white;border-radius:12px;font-size:14px;overflow-wrap:anywhere}
+.studio-memory h3 {font-weight:650;font-size:16px}.studio-memory p {margin:6px 0 10px}
+.studio-memory small {display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.studio-memory small a {text-decoration:underline}.studio-memory li {padding:8px 0;border-bottom:1px solid var(--edge)}
+.studio-memory form,.memory-actions {display:flex;align-items:end;gap:7px;flex-wrap:wrap;margin:8px 0}
+.studio-memory label {flex:1;min-width:min(180px,100%)}.studio-memory input {width:100%;display:block;border:1px solid var(--edge);padding:7px;border-radius:5px}
+.studio-memory button {width:fit-content;align-self:start;padding:7px 10px;border:1px solid var(--edge);border-radius:6px;color:var(--accent)}
+.studio-memory form button {align-self:end}.memory-actions button {font-size:12px;padding:4px 8px}
+.memory-observation {margin-top:10px;padding:10px 12px;background:#f4f5fb;border-radius:7px}
 @media (max-width: 900px) {
   .studio-shell {padding-inline: 18px}
   .studio-workbench {grid-template-columns: minmax(0,1.25fr) minmax(300px,1fr); gap: 12px}

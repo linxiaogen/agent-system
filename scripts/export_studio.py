@@ -34,6 +34,7 @@ def main():
     parser.add_argument("destination", type=Path)
     args = parser.parse_args()
     packet = project(args.log)
+    packet.pop("project_memory", None)  # Project settings belong to the local workspace.
     if any(hashlib.sha256(source.encode()).hexdigest() != version
            for version, source in packet["versions"].items()):
         parser.error("源码指纹与记录不匹配，无法导出该版本")

@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, ToolMessage
 
 from cli import main as cli
+from evals.checkers import check_rule_citations, load
 from scripts.evaluate_rules import QUESTIONS
 from scripts.export_rule_examples import examples
 from server.events import EventBus, JsonlEventSink
@@ -41,6 +42,27 @@ def test_offline_examples_and_invalid_citations():
     search = BOOK.search("重开")
     assert not grounded_answer(search, {"citations":["1.2"]})["citations"]
     assert grounded_answer(search, {"citations":["3"], "complete":False})["partial"]
+
+
+async def test_empty_search_and_final_answer_citations(tmp_path):
+    sink = JsonlEventSink(tmp_path / "empty.jsonl")
+    bus = EventBus("empty", [sink])
+    tool = next(t for t in case.case_tools(tmp_path, BOOK, bus) if t.name == "search_rules")
+    found = await tool.ainvoke({"question": "挡板怎么移动"})
+    empty = await tool.ainvoke({"question": "道具 掉落物 拾取 增益 临时效果 计时"})
+    header, payload = empty.split("\n", 1)
+    miss = json.loads(payload)
+    hit = json.loads(found.split("\n", 1)[1])
+    valid = f"【规则:{hit['query_id']}:2】"
+    invalid = f"【规则:{miss['query_id']}:无命中】"
+    wrong_query = f"【规则:{miss['query_id']}:2】"
+    bus.log("msg.completed", text=f"{valid}。未找到道具条款。", tool_calls=[])
+    bus.log("msg.completed", text=f"{valid}{invalid}{wrong_query}", tool_calls=[])
+    sink.close()
+    issues = check_rule_citations(load(sink.path))
+    assert [issue.detail.split("：")[-1] for issue in issues] == [invalid, wrong_query]
+    assert miss["hits"] == []
+    assert "未命中" in header and "§" not in header
 
 
 def test_damaged_snapshot_keeps_location_and_withholds_citation(tmp_path):

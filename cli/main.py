@@ -43,6 +43,7 @@ from server.store.checkpoints import (
 from server.stream.translate import Translator
 from server.tools import build_default_tools
 from server.studio import case
+from server.studio import memory
 
 # Windows 控制台默认是 GBK，中文会变乱码。强制 UTF-8 输出。
 if sys.platform == "win32":
@@ -129,10 +130,14 @@ def _graph_for(workspace, run_id, model, saver, bus):
             handbook = Handbook(HANDBOOK.read_text(encoding="utf-8"))
             bus.log("rules.snapshot", revision=handbook.revision, source=handbook.source)
         capture = case.Capture(workspace, bus, last, verified)
-        prompt = case.PROMPT
+        prompt = (case.PROMPT + "\n用户保存的项目记忆及其来源以本会话载入的 project_memory 消息为准。"
+                  "被问及来源时，只按该条记忆标明的来源类型和字段作答。"
+                  "缺少该消息时说明未载入项目记忆。")
         if handbook:
-            prompt += ("\n先用 search_rules 核对这次修复涉及的项目约定。终答引用确实用过的本轮检索条款，"
-                       "在相应结论后标记【规则:query_id:条款编号】，将两个字段替换为工具返回的值。")
+            prompt += ("\n先用 search_rules 核对相关的游戏手册条款。在有条款支持的结论后标记"
+                       "【规则:query_id:条款编号】。query_id 仅定位这次手册检索，条款编号必须取自该次检索的 hits。"
+                       "若检索结果没有支持该结论的条款（包括 hits 为空），用普通文字说明依据缺失，不加引用。"
+                       "评审新玩法时，用户和手册都未约定的细节如需提及，明确标为建议或待确认项。")
         return build_agent(model=model, tools=case.case_tools(workspace, handbook, bus), system_prompt=prompt,
                            checkpointer=saver, logger=bus, before_model=capture)
     return build_agent(model=model, tools=_build_tools(workspace), checkpointer=saver, logger=bus)
@@ -262,6 +267,7 @@ async def _run(
     max_tokens: int = 0,
     db_path: str | Path | None = None,
     run_id: str | None = None,
+    project: str = memory.DEFAULT_PROJECT,
 ) -> dict:
     # Web 会先定 run_id 再起子进程，好让前端立刻知道去 tail 哪个文件
     run_id = run_id or new_run_id()
@@ -288,6 +294,11 @@ async def _run(
     )
 
     try:
+        if workspace.resolve() == case.workspace_for(run_id):
+            notes = memory.list_notes(Path(db_path or os.getenv("AGENT_DB_PATH") or DEFAULT_DB), project, active_only=True)
+            bus.log("memory.loaded", project=project, notes=notes)
+            if notes:
+                inputs["messages"].insert(0, memory.message(project, notes))
         async with open_checkpointer(db_path or DEFAULT_DB) as saver:
             graph = _graph_for(workspace, run_id, model, saver, bus)
             await _drive(graph, inputs, config, translator, bus)
@@ -780,16 +791,22 @@ def run(
 
 
 @app.command()
-def studio(run_id: str | None = typer.Option(None, "--run-id")) -> None:
+def studio(run_id: str | None = typer.Option(None, "--run-id"),
+           project: str = typer.Option(memory.DEFAULT_PROJECT, "--project")) -> None:
     """在独立副本中录制一次打砖块修复。"""
     from server.obs import is_valid_run_id
+    from pydantic import TypeAdapter, ValidationError
+    try:
+        project = TypeAdapter(memory.ProjectName).validate_python(project)
+    except ValidationError:
+        raise typer.BadParameter("项目名限 1–40 个字母、汉字、数字、下划线或短横线") from None
     run_id = run_id or new_run_id()
     if not is_valid_run_id(run_id):
         raise typer.BadParameter("无效的 run ID")
     _ensure_fresh_run_id(run_id)
     model = make_model()
     workspace = case.prepare(run_id)
-    asyncio.run(_run(case.TASK, workspace, 10, model, run_id=run_id, max_tokens=32000, stream=False))
+    asyncio.run(_run(case.TASK, workspace, 10, model, run_id=run_id, max_tokens=32000, stream=False, project=project))
 
 
 @app.command()
