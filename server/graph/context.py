@@ -68,7 +68,7 @@ def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int):
     report = {
         "estimate_before": before, "estimate_after": total, "limit": limit,
         "schema_tokens": schema_tokens, "messages": len(messages),
-        "user_messages": sum(isinstance(m, HumanMessage) for m in messages),
+        "user_messages": sum(isinstance(m, HumanMessage) and m.name != "project_memory" for m in messages),
         "changes": changes, "fits": total <= limit,
         "sources": [{"kind": m.type, "name": m.name, "call_id": getattr(m, "tool_call_id", None)}
                     for m in selected if not isinstance(m, SystemMessage)],

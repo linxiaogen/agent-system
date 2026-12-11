@@ -103,6 +103,9 @@ def project(path: Path) -> dict:
         payload = {}
         if kind == "run.started":
             result["model"] = data.get("model", "")
+        elif kind == "memory.loaded":
+            result["project_memory"] = {"project": data["project"], "notes": data["notes"]}
+            continue
         elif kind == "rules.snapshot":
             add_rule_snapshot(result, data)
             continue

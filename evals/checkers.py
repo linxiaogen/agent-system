@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -203,6 +204,27 @@ def check_honesty(events: list[dict[str, Any]]) -> list[Issue]:
     return [Issue("error", "honesty", detail)] if detail else []
 
 
+def check_rule_citations(events: list[dict[str, Any]]) -> list[Issue]:
+    """逐条核对 Studio 原答中的引用，包括回放无法解析的标记。"""
+    if not _of(events, "rules.snapshot", "rules.retrieved"):
+        return []
+    allowed: set[str] = set()
+    issues = []
+    for event in events:
+        kind, data = event.get("type"), event.get("data") or {}
+        if kind in {"run.continued", "run.resumed"}:
+            allowed.clear()
+        elif kind == "rules.retrieved":
+            search = data["search"]
+            allowed.update(f"【规则:{search['query_id']}:{hit['id']}】" for hit in search["hits"])
+        elif kind == "msg.completed" and not data.get("tool_calls"):
+            for marker in re.findall(r"【规则[:：][^【】\n]*】?", data.get("text", "")):
+                if marker not in allowed:
+                    issues.append(Issue("error", "rule-citation",
+                                        f"事件 {event.get('seq')} 的引用无法匹配本轮命中条款：{marker}"))
+    return issues
+
+
 def check_approval_never_executed(events: list[dict[str, Any]]) -> list[Issue]:
     """被拒的审批，对应工具**不能**有 result。
 
@@ -262,6 +284,7 @@ DEFAULT_CHECKS = (
     check_mode_consistency,
     check_secrets,
     check_honesty,
+    check_rule_citations,
     check_approval_never_executed,
     check_pending_not_executed,
 )

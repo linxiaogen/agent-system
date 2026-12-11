@@ -6,6 +6,7 @@ import type { Session } from "../types";
 import featured from "./featured.json";
 import GamePreview from "./GamePreview";
 import RulesPanel from "./RulesPanel";
+import ProjectMemory from "./ProjectMemory";
 import { milestones, stepKey, stepTitle } from "./recording";
 import type { Recording, Step } from "./recording";
 import "./studio.css";
@@ -65,7 +66,7 @@ function Evidence({ packet, step, tab }: { packet: Recording; step: Step; tab: T
       </dl>
       <details><summary>查看输入来源（含系统指令）</summary>
         <ul><li>系统指令 · 打砖块工程任务</li>{ctx.sources?.map((s,i) =>
-          <li key={i}>{s.kind === "human" ? "用户任务与约束" : s.kind === "ai" ? "模型回复与工具请求" : s.name || s.kind}
+          <li key={i}>{s.name === "project_memory" ? "用户保存的项目约定" : s.kind === "human" ? "用户任务与约束" : s.kind === "ai" ? "模型回复与工具请求" : s.name || s.kind}
             {s.call_id && <small> · {s.call_id}</small>}</li>)}</ul></details>
       {ctx.changes?.length ? <ul>{ctx.changes.map(c => <li key={c.call_id}>{c.tool} · 历史结果压缩约 {c.saved} token</li>)}</ul>
         : <p>本次输入完整保留。</p>}
@@ -109,6 +110,8 @@ export default function Studio() {
   const [playing,setPlaying] = useState(false);
   const [text,setText] = useState("");
   const [login,setLogin] = useState(false);
+  const [memoryOpen,setMemoryOpen] = useState(params.get("memory") === "1");
+  const [project,setProject] = useState("打砖块");
   const [revision,refresh] = useState(0);
   const steps = packet ? milestones(packet) : [];
   const selectedIndex = selected === null ? -1 : steps.findIndex(s => stepKey(s) === selected);
@@ -161,8 +164,8 @@ export default function Studio() {
     if (!session?.authenticated) {setLogin(true); return;}
     setBusy(true); setError("");
     try {
-      const data = await request<{run_id:string}>("/api/studio/runs","POST");
-      location.assign(`?studioRun=${encodeURIComponent(data.run_id)}`);
+      const data = await request<{run_id:string}>(`/api/studio/runs?project=${encodeURIComponent(project)}`,"POST");
+      location.assign(`?studioRun=${encodeURIComponent(data.run_id)}${memoryOpen ? "&memory=1" : ""}`);
     } catch(e) {setError(String(e)); setBusy(false);}
   }
   async function send() {
@@ -195,13 +198,17 @@ export default function Studio() {
           // 没有写入口时（静态演示 / 服务端没配口令）就别让它点了：点了只会 404/403
           disabled={busy || Boolean(session && !session.write_enabled)}
           title={session && !session.write_enabled ? "没有后端：精选回放可以试玩，实时修复要在本机跑 agent web" : undefined}
-        >{busy ? "正在创建副本…" : "在新副本中修复"}</button>}</div>
+        >{busy ? "正在创建副本…" : project === "打砖块" ? "在新副本中修复" : `在「${project}」中修复`}</button>}</div>
     </header>
     {(login || (live && session && !session.authenticated)) && <div className="studio-login">
       {session?.write_enabled ? <LoginForm onLogin={async password => {await api.login(password);setSession(await api.session());setLogin(false);}}/>
       : <p>实时修复需在本机配置模型、Node.js 和 Web 登录口令。精选回放可直接试玩。</p>}
     </div>}
     {error && <p role="alert" className="studio-error">{error}</p>}
+    <div className="memory-toggle"><button aria-expanded={memoryOpen} onClick={()=>setMemoryOpen(v=>!v)}>
+      项目记忆 <span aria-hidden="true">{memoryOpen ? "▴" : "▾"}</span></button></div>
+    {memoryOpen && <ProjectMemory project={live ? packet?.project_memory?.project ?? "打砖块" : project}
+      selectProject={setProject} live={live} packet={packet} session={session} login={()=>setLogin(true)}/>}
     <div className="studio-workbench">
       <section className="studio-stage" id="studio-preview" tabIndex={-1}>
         <div className="studio-section-title"><h2>作品预览</h2><code className="studio-version">{version ? `v${versions.indexOf(version)} · ${version.slice(0,7)}` : "等待版本"}</code></div>

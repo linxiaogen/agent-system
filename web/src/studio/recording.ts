@@ -41,6 +41,10 @@ export interface RuleHit {
 export interface RuleSearch { query_id: string; question: string; revision: string; hits: RuleHit[] }
 export interface RuleAnswer { citations: string[]; partial: boolean }
 
+export interface MemoryNote {
+  id: string; text: string; enabled: boolean; revision: number; source_run: string | null; updated_at: string;
+}
+
 export interface Recording {
   id: string;
   status: string;
@@ -51,6 +55,7 @@ export interface Recording {
   error?: string;
   question?: string;
   rule_docs?: Record<string, string>;
+  project_memory?: {project: string; notes: MemoryNote[]};
   context_comparison?: {
     step: number; limit: number; estimate_before: number; estimate_after: number;
     changes: { tool: string; saved: number }[];

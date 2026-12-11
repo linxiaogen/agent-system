@@ -35,6 +35,8 @@ from pydantic import BaseModel, Field
 from server.obs import is_valid_run_id, new_run_id
 from server.store.checkpoints import list_history, open_checkpointer
 from server.web import auth, runner
+from server.web import studio_memory
+from server.studio.memory import DEFAULT_PROJECT, ProjectName
 from server.web import runs as runstore
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -47,6 +49,9 @@ app = FastAPI(
     ),
     version="0.2.0",
 )
+
+
+app.include_router(studio_memory.router)
 
 
 @app.exception_handler(runner.CapacityError)
@@ -133,10 +138,10 @@ def _sse(event: dict[str, Any]) -> str:
 
 #: 默认不推给浏览器的调试事件：llm.request/response 里是**完整 prompt 与响应**，
 #: 可能包含 .env 里的密钥。要排查时用 ?debug=1 显式打开。
-_DEBUG_ONLY = {"llm.request", "llm.response"}
+_DEBUG_ONLY = {"llm.request", "llm.response", "memory.loaded"}
 
 
-async def _stream(run_id: str, after: int, follow: bool, debug: bool) -> AsyncIterator[str]:
+async def _stream(run_id: str, after: int, follow: bool, debug: bool, private_memory: bool = False) -> AsyncIterator[str]:
     offset = 0
     idle = 0
     while True:
@@ -145,6 +150,10 @@ async def _stream(run_id: str, after: int, follow: bool, debug: bool) -> AsyncIt
         for event in fresh:
             after = int(event.get("seq") or 0)
             if not debug and str(event.get("type")) in _DEBUG_ONLY:
+                continue
+            if not private_memory and (event["type"] == "memory.loaded" or (
+                event["type"] == "llm.request" and any(m.get("name") == "project_memory"
+                    for m in event["data"].get("messages", []) if isinstance(m, dict)))):
                 continue
             yield _sse(event)
 
@@ -183,7 +192,7 @@ async def api_events(
         after = 0
 
     return StreamingResponse(
-        _stream(run_id, after, follow, debug),
+        _stream(run_id, after, follow, debug, private_memory=auth.authenticated(request)),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -226,13 +235,13 @@ def api_session(request: Request) -> dict[str, Any]:
 
 
 @app.post("/api/studio/runs", dependencies=[Depends(auth.require)])
-def start_studio_run() -> dict:
+def start_studio_run(project: ProjectName = DEFAULT_PROJECT) -> dict:
     import os
     import shutil
     if not os.getenv("LLM_API_KEY") or not shutil.which("node"):
         raise HTTPException(503, "实时修复需要配置模型并安装 Node.js。")
     run_id = new_run_id()
-    runner.start_studio(run_id)
+    runner.start_studio(run_id, project)
     return {"run_id": run_id}
 
 
@@ -255,6 +264,12 @@ def studio_recording(run_id: str) -> dict:
 class RuleQuestion(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     step: int = Field(gt=0)
+
+
+@app.get("/api/studio/projects", dependencies=[Depends(auth.require)])
+def studio_projects() -> list[str]:
+    from server.studio.memory import projects
+    return projects(runstore.db_path())
 
 
 @app.get("/api/studio/rules/search")

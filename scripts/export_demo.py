@@ -34,7 +34,7 @@ WANTED = [
 ]
 
 #: 不导出的调试事件：里有完整 prompt，既大又不该公开
-SKIP = {"llm.request", "llm.response", "context.selected"}
+SKIP = {"llm.request", "llm.response", "context.selected", "memory.loaded"}
 
 _LOCAL_PATH = re.compile(r"[A-Za-z]:\\[^\s\"']+|/app/work")
 
