@@ -334,6 +334,7 @@ class Event(BaseModel):
 | GET | `/api/runs` | ✅ 列表 |
 | GET | `/api/runs/{id}` | ✅ 摘要 |
 | GET | `/api/runs/{id}/events` | ✅ SSE，支持 `Last-Event-ID`、`follow=1`、`debug=1` |
+| GET | `/api/runs/{id}/context` | 登录后按模型请求的事件序号读取当时输入，未指定序号时展示最后一次请求 |
 | GET | `/api/runs/{id}/history` | ✅ 快照列表（M5 时间旅行的数据源） |
 | POST | `/api/runs/{id}/resume` | ✅ 批准 / 拒绝 / 回答 |
 | POST | `/api/runs/{id}/message` | ✅ 在已有 run 的上下文里接着说一句（仅 `mode=run`） |
@@ -424,6 +425,14 @@ finished / failed），UI 一律用它（`liveStatus`）。同理，收到 `run.
   Markdown 解析一共 39 条）
 
 ---
+
+### 8.1 通用工作台的证据与对照
+
+文件选择记录在 `run.started` 中。单 Agent 和 Team 成功读取所选文件后，工具回执保存版本、返回行区间和原文。结论引用只能绑定此前的读取回执。测试验证匹配完整 pytest 节点名，参数值也是节点身份的一部分。
+
+团队视图按轮次和成员归集分工、读取和评审。上下文检查器按 `llm.request` 的序号读取模型输入，再按该请求关联的 `context.selected` 解释压缩。含工作区文件的运行回放、模型输入和调试原文需要登录。
+
+运行对照保留两侧的初始任务、追加指令和各自的执行证据。活动时长按各次执行区间相加。新 Team 记录累计 supervisor 和所有 worker 的模型调用用量；任一调用缺报或历史数据不足时，界面将总用量显示为未知。
 
 ## 9. 安全
 

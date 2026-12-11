@@ -37,6 +37,7 @@ export interface RunStarted extends Base {
     max_steps: number;
     max_tokens: number | null;
     n: number | null;
+    selected_files?: string[];
   };
 }
 
@@ -68,7 +69,19 @@ export interface ToolResult extends Base {
     ok: boolean;
     output: string;
     duration_ms: number | null;
+    evidence?: ReadProof | TestProof;
   };
+}
+
+export interface ReadProof {
+  kind: "source" | "test_file"; id: string; path: string; start: number; end: number;
+  version: string; excerpt: string;
+  truncated?: boolean;
+}
+
+export interface TestProof {
+  kind: "test_run"; node_id: string; command: string[]; exit_code: number | null;
+  status: "passed" | "failed" | "skipped" | "not_collected" | "error";
 }
 
 export interface ArtifactCreated extends Base {
@@ -84,13 +97,16 @@ export interface ArtifactCreated extends Base {
  */
 export interface WorkerToolCall extends Base {
   type: "worker.tool.call";
-  data: { worker: number; call_id: string | null; name: string; args: Record<string, unknown> };
+  data: { worker: number; round?: number; call_id: string | null; name: string; args: Record<string, unknown> };
 }
 
 export interface WorkerToolResult extends Base {
   type: "worker.tool.result";
   data: {
     worker: number;
+    round?: number;
+    path?: string;
+    evidence?: ReadProof;
     call_id: string | null;
     name: string;
     ok: boolean;
@@ -208,7 +224,7 @@ export interface RunPaused extends Base {
 
 export interface RunFinished extends Base {
   type: "run.finished";
-  data: { usage: Usage | null };
+  data: { usage: Usage | null; usage_complete?: boolean };
 }
 
 export interface RunFailed extends Base {
@@ -290,6 +306,7 @@ export type RunMode = "run" | "fanout" | "team";
 /** /api/runs 里的一条 */
 export interface RunSummaryRow {
   run_id: string;
+  has_workspace_files?: boolean;
   mode: string;
   task: string | null;
   model: string | null;

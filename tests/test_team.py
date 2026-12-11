@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 
@@ -73,7 +74,7 @@ def _state(task: str = "评审这个项目") -> dict:
     }
 
 
-async def _run(tmp_path: Path, model: TeamModel):
+async def _run(tmp_path: Path, model: TeamModel, *, selected_files: tuple[str, ...] = ()):
     workspace = tmp_path / "ws"
     workspace.mkdir(exist_ok=True)
     (workspace / "README.md").write_text("# demo\n\n这是一个演示项目。\n", encoding="utf-8")
@@ -86,6 +87,7 @@ async def _run(tmp_path: Path, model: TeamModel):
         logger=bus,
         n=2,
         max_rounds=2,
+        selected_files=selected_files,
         checkpointer=MemorySaver(),
     )
     result = await graph.ainvoke(
@@ -121,6 +123,7 @@ async def test_supervisor_dispatches_two_workers_subgraphs(tmp_path: Path) -> No
     assert results, "worker 的工具结果应该发 worker.tool.result"
     assert {event.data["worker"] for event in calls} == {0, 1}
     assert {event.data["name"] for event in calls} == {"read_file"}
+    assert all("evidence" not in event.data for event in results)
     # 子图的过程不能污染主图：不能有 worker 发出来的 msg.delta / tool.call
     assert "tool.call" not in sink.types
     assert "msg.delta" not in sink.types
@@ -136,7 +139,7 @@ async def test_review_can_send_workers_back(tmp_path: Path) -> None:
         },
         ACCEPT,
     ])
-    result, sink = await _run(tmp_path, model)
+    result, sink = await _run(tmp_path, model, selected_files=("README.md",))
 
     assert sink.types.count("team.revise") == 1
     assert sink.types.count("team.planned") == 1, "返工不重新走计划，直接按 feedback 派活"
@@ -146,6 +149,74 @@ async def test_review_can_send_workers_back(tmp_path: Path) -> None:
     assert result["results"][-1]["role"] == "部署"
     assert result["summary"] == ACCEPT["summary"]
     assert sink.types.count("team.accepted") == 1
+
+    for kind in ("worker.tool.call", "worker.tool.result"):
+        assert sorted((e.data["round"], e.data["worker"]) for e in sink.of_type(kind)) == [
+            (1, 0), (1, 1), (2, 0)
+        ]
+    for event in sink.of_type("worker.tool.result"):
+        proof = event.data["evidence"]
+        assert event.data["ok"] and event.data["path"] == proof["path"] == "README.md"
+        assert (proof["start"], proof["end"], proof["excerpt"]) == (1, 3, "# demo\n\n这是一个演示项目。")
+    first_requests = [
+        e for e in sink.of_type("llm.request") if e.data["step"] in ("supervisor-plan", 1)
+    ]
+    assert len(first_requests) == 4
+    for request in first_requests:
+        human = next(m["content"] for m in request.data["messages"] if m["type"] == "human")
+        assert '用户选择的材料（相对工作区的路径）：["README.md"]' in human
+        if request.data["step"] == 1:
+            assert "【读取:凭据ID:起始行-结束行】" in human
+    worker_requests = [e.data for e in sink.of_type("llm.request") if isinstance(e.data["step"], int)]
+    assert sorted((r["round"], r["worker"], r["step"]) for r in worker_requests) == [
+        (1, 0, 1), (1, 0, 2), (1, 1, 1), (1, 1, 2), (2, 0, 1), (2, 0, 2)
+    ]
+    reviews = [e for e in sink.of_type("llm.request") if e.data["step"] == "supervisor-review"]
+    assert len(reviews) == 2
+    assert all("保留 worker 给出的【读取:" in e.data["messages"][0]["content"] for e in reviews)
+
+
+@pytest.mark.parametrize(("missing", "expected"), [
+    (None, (69, 27, 96)),
+    ("worker", (61, 23, 84)),
+    ("plan", (59, 24, 83)),
+])
+async def test_team_terminal_usage_counts_actual_calls(tmp_path, monkeypatch, missing, expected):
+    """Two parallel workers plus a revised assignment. The receipt counts tool decisions and findings."""
+    from cli import main as cli
+
+    class MeteredModel(TeamModel):
+        async def ainvoke(self, messages, **kwargs):
+            reply = await super().ainvoke(messages, **kwargs)
+            role = self.roles[-1]
+            if role == "worker":
+                if missing == "worker" and not reply.tool_calls and messages[1].content == "复核":
+                    return reply
+                inp, out = (5, 2) if reply.tool_calls else (8, 4)
+            else:
+                if missing == role:
+                    return reply
+                inp, out = 10, 3
+            return reply.model_copy(update={"usage_metadata": {
+                "input_tokens": inp, "output_tokens": out, "total_tokens": inp + out,
+            }})
+
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    (workspace / "README.md").write_text("demo", encoding="utf-8")
+    monkeypatch.setattr(cli, "LOG_DIR", tmp_path / "logs")
+    model = MeteredModel(reviews=[{
+        "verdict": "revise", "assignments": [{"role": "复核", "brief": "复核"}],
+    }, ACCEPT])
+    report = await cli._team("审查", workspace, 2, model, run_id="team-usage", db_path=tmp_path / "db")
+    assert model.roles.count("worker") == 6
+    assert model.roles.count("plan") == 1
+    assert model.roles.count("review") == 2
+    terminal = json.loads(Path(report["log"]).read_text(encoding="utf-8").splitlines()[-1])
+    totals = dict(zip(("input_tokens", "output_tokens", "total_tokens"), expected))
+    assert terminal["type"] == "run.finished"
+    assert terminal["data"]["usage"] == report["usage"] == totals
+    assert terminal["data"]["usage_complete"] is report["usage_complete"] is (missing is None)
 
 
 async def test_round_cap_forces_a_summary(tmp_path: Path) -> None:

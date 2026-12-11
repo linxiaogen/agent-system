@@ -166,7 +166,7 @@ def test_frontend_assets_are_served(logs: Path) -> None:
         assert len(response.content) > 500, f"{asset} 内容太小，可能是空文件"
 
 
-def test_llm_prompts_are_filtered_by_default(logs: Path) -> None:
+def test_llm_prompts_are_filtered_by_default(logs: Path, monkeypatch) -> None:
     """llm.request 带完整 prompt（可能含密钥），默认不该推给浏览器。"""
     _write_log(logs, "run-secret", [
         _event("run-secret", 1, "run.started"),
@@ -178,8 +178,12 @@ def test_llm_prompts_are_filtered_by_default(logs: Path) -> None:
     assert "sk-abcdef" not in default, "默认不该把 prompt 原文推给浏览器"
     assert "id: 3" in default
 
-    debug = client.get("/api/runs/run-secret/events?debug=1").text
-    assert "sk-abcdef" in debug, "debug=1 时才允许看原文"
+    monkeypatch.setenv("AGENT_WEB_PASSWORD", "context-test")
+    with TestClient(app) as viewer:
+        url = "/api/runs/run-secret/events?debug=1"
+        assert viewer.get(url).status_code == 401
+        assert viewer.post("/api/auth/login", json={"password": "context-test"}).is_success
+        assert "sk-abcdef" in viewer.get(url).text
 
 
 def test_legacy_log_format_is_still_readable(logs: Path) -> None:

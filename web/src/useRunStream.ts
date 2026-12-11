@@ -40,6 +40,8 @@ interface Options {
   follow: boolean;
   /** 递增这个值可以强制重新订阅（审批后事件会追加到同一个日志） */
   nonce?: number;
+  /** 接着聊或审批前最后看到的序号，历史终态只能用于回放。 */
+  after?: number;
   /** 收到终态事件时回调一次，App 用它刷新列表 */
   onTerminal?: (event: RunEvent) => void;
 }
@@ -77,6 +79,7 @@ export function useRunStream(runId: string | null, options: Options): StreamResu
 
   const follow = options.follow;
   const nonce = options.nonce ?? 0;
+  const after = options.after ?? 0;
 
   useEffect(() => {
     setEvents([]);
@@ -134,6 +137,7 @@ export function useRunStream(runId: string | null, options: Options): StreamResu
         lastSeq = event.seq;
         pending.push(event);
         schedule();
+        if (event.seq <= after) return;
 
         // 实时状态以事件为准（列表里的 status 只是刷新那一刻的快照）
         const nextPhase = PHASE_BY_EVENT[event.type];
@@ -217,7 +221,7 @@ export function useRunStream(runId: string | null, options: Options): StreamResu
       if (flushTimer !== null) window.clearTimeout(flushTimer);
       if (closeTimer !== null) window.clearTimeout(closeTimer);
     };
-  }, [runId, follow, nonce]);
+  }, [runId, follow, nonce, after]);
 
   return { ...state, events };
 }

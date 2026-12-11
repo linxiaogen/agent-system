@@ -14,6 +14,7 @@ Web 只是 spawn 一个 CLI 子进程，所以执行语义只有一份。
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 from contextlib import ExitStack
@@ -106,9 +107,9 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-def _build_tools(workspace: Path):
+def _build_tools(workspace: Path, selected_files=()):
     return build_default_tools(
-        str(workspace), shell_timeout=_env_int("SHELL_TIMEOUT", 120)
+        str(workspace), shell_timeout=_env_int("SHELL_TIMEOUT", 120), selected_files=tuple(selected_files)
     )
 
 
@@ -121,7 +122,8 @@ def _existing_event_count(run_id: str) -> int:
         return sum(1 for _ in fh)
 
 
-def _graph_for(workspace, run_id, model, saver, bus, *, dispatch=False, db_path=None, model_override=None):
+def _graph_for(workspace, run_id, model, saver, bus, *, dispatch=False, db_path=None, model_override=None,
+               selected_files=()):
     if dispatch:
         from server.studio.dispatch import build_dispatch
         from server.studio.recording import last_capture
@@ -150,6 +152,17 @@ def _graph_for(workspace, run_id, model, saver, bus, *, dispatch=False, db_path=
                        "评审新玩法时，用户和手册都未约定的细节如需提及，明确标为建议或待确认项。")
         return build_agent(model=model, tools=case.case_tools(workspace, handbook, bus), system_prompt=prompt,
                            checkpointer=saver, logger=bus, before_model=capture)
+    if selected_files:
+        from server.graph.nodes import SYSTEM_PROMPT
+        prompt = SYSTEM_PROMPT + """
+用户选择的材料路径列在下面。用户预览和选择不代表你读过文件。调研问题按用户要求阅读相关行。
+每条结论单独一行，紧接可支持它的引用。引用格式为【读取:凭据ID:起始行-结束行】，只用 read_file 实际返回的编号与行号。
+若结论可由某个测试验证，同一行加【用例:完整pytest节点编号】，参数化用例写明具体参数 ID。不同结论分别引用。
+阅读测试只能说明断言覆盖。用户要求实际测试时，对目标节点调用 run_test；只有该目标返回 passed 才可称该用例通过。
+没有证据时说明缺什么。只要求阅读时不要运行测试或修改文件。
+所选材料（相对路径）：""" + json.dumps(list(selected_files), ensure_ascii=False)
+        tools = _build_tools(workspace, selected_files)
+        return build_agent(model=model, tools=tools, system_prompt=prompt, checkpointer=saver, logger=bus)
     return build_agent(model=model, tools=_build_tools(workspace), checkpointer=saver, logger=bus)
 
 
@@ -280,9 +293,13 @@ async def _run(
     project: str = memory.DEFAULT_PROJECT,
     dispatch: bool = False,
     challenge: bool = False,
+    selected_files: list[str] | None = None,
 ) -> dict:
     # Web 会先定 run_id 再起子进程，好让前端立刻知道去 tail 哪个文件
     run_id = run_id or new_run_id()
+    if selected_files:
+        from server.tools.materials import validate_files
+        selected_files = validate_files(workspace, selected_files)
     bus, sink = _bus_for(run_id, stream)
     translator = Translator(bus)
 
@@ -294,6 +311,8 @@ async def _run(
         workspace=str(workspace), max_steps=max_steps, max_tokens=max_tokens, task=task
     )
     dispatch = dispatch or challenge
+    if selected_files:
+        inputs["selected_files"] = selected_files
     if dispatch:
         inputs["breakout_dispatch"] = True
     if challenge:
@@ -310,6 +329,7 @@ async def _run(
         max_tokens=max_tokens,
         **({"mode": "team", "breakout_dispatch": True} if dispatch else {}),
         **({"challenge_project": project} if challenge else {}),
+        **({"selected_files":selected_files} if selected_files else {}),
     )
 
     try:
@@ -323,7 +343,8 @@ async def _run(
                 from server.studio.rules import HANDBOOK, Handbook
                 book = Handbook(HANDBOOK.read_text(encoding="utf-8"))
                 bus.log("rules.snapshot", revision=book.revision, source=book.source)
-            graph = _graph_for(workspace, run_id, model, saver, bus, dispatch=dispatch, db_path=db_path)
+            graph = _graph_for(workspace, run_id, model, saver, bus, dispatch=dispatch, db_path=db_path,
+                               selected_files=selected_files)
             await _drive(graph, inputs, config, translator, bus)
             pending = _pending_request(await graph.aget_state(config))
             # run 模式的结论就是最后那条 AI 消息（已经以 msg.completed 呈现），
@@ -405,7 +426,7 @@ async def _resume(
             if not dispatch and model is None:
                 model = make_model(model_override)
             graph = _graph_for(ws, run_id, model, saver, bus, dispatch=dispatch, db_path=db_path,
-                               model_override=model_override)
+                               model_override=model_override, selected_files=values.get("selected_files"))
             config = thread_config(run_id)
             if checkpoint_id:
                 config["configurable"]["checkpoint_id"] = checkpoint_id
@@ -542,7 +563,7 @@ async def _chat(
             ws = Path(workspace)
             bus, sink = _bus_for(run_id, stream)
             translator = Translator(bus)
-            graph = _graph_for(ws, run_id, model or make_model(), saver, bus)
+            graph = _graph_for(ws, run_id, model or make_model(), saver, bus, selected_files=values.get("selected_files"))
             config = thread_config(run_id)
             snapshot = await graph.aget_state(config)
 
@@ -671,12 +692,19 @@ async def _team(
     *,
     db_path: str | Path | None = None,
     run_id: str | None = None,
+    selected_files: list[str] | None = None,
 ) -> dict:
     """supervisor 分派 N 个 worker 子图并发调研；评审不够就再派一轮。
 
     同样不打印流式 token：worker 是子图，各路增量会交错。
     """
+    from server.graph.team import TeamUsage
+
+    tally = TeamUsage()
     run_id = run_id or new_run_id()
+    if selected_files:
+        from server.tools.materials import validate_files
+        selected_files = validate_files(workspace, selected_files)
     bus, sink = _bus_for(run_id, stream=False)
     translator = Translator(bus)
 
@@ -696,6 +724,7 @@ async def _team(
     bus.emit(
         "run.started",
         mode="team",
+        **({"selected_files": selected_files} if selected_files else {}),
         task=task,
         workspace=str(workspace),
         model=getattr(model, "model_name", "?"),
@@ -712,7 +741,8 @@ async def _team(
                 logger=bus,
                 n=n,
                 checkpointer=saver,
-                usage=translator.usage,
+                usage=tally,
+                **({"selected_files": tuple(selected_files)} if selected_files else {}),
             )
             await _drive(graph, inputs, config, translator, bus)
             snapshot = await graph.aget_state(config)
@@ -720,22 +750,24 @@ async def _team(
             results = list(snapshot.values.get("results") or [])
             if summary:
                 bus.emit("run.summary", text=summary, findings=len(results))
-            bus.emit("run.finished", usage=translator.usage)
+            bus.emit("run.finished", usage=tally.tokens, usage_complete=tally.complete)
     finally:
         sink.close()
 
     console.print()
     if summary:
         console.print(Panel(summary, title="结论", border_style="green"))
-    usage = translator.usage
+    usage = tally.tokens
+    usage_label = "tokens" if tally.complete else "tokens（部分调用缺少用量）"
     console.print(
-        f"[dim]tokens: in={usage['input_tokens']} out={usage['output_tokens']} "
+        f"[dim]{usage_label}: in={usage['input_tokens']} out={usage['output_tokens']} "
         f"total={usage['total_tokens']}  调研 {len(results)} 份  日志: {sink.path}[/dim]"
     )
     return {
         "run_id": run_id,
         "final": summary,
-        "usage": translator.usage,
+        "usage": usage,
+        "usage_complete": tally.complete,
         "log": str(sink.path),
         "results": results,
     }
@@ -812,6 +844,7 @@ def run(
     model: str | None = typer.Option(None, "--model", help="覆盖 LLM_MODEL"),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="不打印流式 token"),
     run_id: str | None = typer.Option(None, "--run-id", help="指定 run id（Web 起子进程时用）"),
+    files: list[str] = typer.Option([], "--file", help="选择工作区材料，可重复指定"),
 ) -> None:
     """在一个工作区里跑一个任务。"""
     ws = workspace.resolve()
@@ -831,6 +864,7 @@ def run(
             stream=not quiet,
             max_tokens=tokens,
             run_id=run_id,
+            selected_files=files,
         )
     )
 
@@ -884,6 +918,7 @@ def team(
     task: str = typer.Argument(..., help="交给团队的任务"),
     workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w", help="工作目录"),
     n: int = typer.Option(2, "--workers", "-n", help="worker 数量（1-4）"),
+    files: list[str] = typer.Option([], "--file", help="选择调研材料，可重复指定"),
     model: str | None = typer.Option(None, "--model", help="覆盖 LLM_MODEL"),
     run_id: str | None = typer.Option(None, "--run-id", help="指定 run id（Web 起子进程时用）"),
 ) -> None:
@@ -897,7 +932,7 @@ def team(
         raise typer.Exit(code=2)
     _ensure_fresh_run_id(run_id)
 
-    asyncio.run(_team(task, ws, n, make_model(model), run_id=run_id))
+    asyncio.run(_team(task, ws, n, make_model(model), run_id=run_id, selected_files=files))
 
 
 @app.command()

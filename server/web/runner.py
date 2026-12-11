@@ -162,12 +162,15 @@ def start_run(
     run_id: str,
     mode: str = "run",
     n: int | None = None,
+    selected_files: list[str] | None = None,
 ) -> Handle:
     """按模式拼 argv。任务文本作为单个参数传入，不会变成 shell 注入。"""
     if mode not in MODE_LIMITS:
         raise ValueError(f"不支持的 mode：{mode}")
 
     argv = [sys.executable, "-m", "cli.main", mode, task, "-w", str(workspace)]
+    for name in selected_files or []:
+        argv.append(f"--file={name}")
     if MODE_LIMITS[mode] is not None:
         argv += ["-n", str(n or MODE_DEFAULT_N.get(mode, 2))]
     argv += ["--run-id", run_id]

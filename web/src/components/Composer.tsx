@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { RunMode } from "../types";
+import { FilePicker } from "./FilePicker";
+import { TaskField } from "./TaskField";
+
+export interface TaskDraft {
+  task: string; workspace: string; mode: RunMode; files: string[];
+}
 
 interface Props {
   disabled: boolean;
@@ -10,12 +16,14 @@ interface Props {
   demo?: boolean;
   /** 递增这个值就聚焦输入框（"新对话"按钮用） */
   focusToken?: number;
+  draft?: TaskDraft;
   onCreate: (body: {
     task: string;
     workspace: string | null;
     mode: RunMode;
     n: number | null;
-  }) => Promise<void>;
+    selected_files?: string[];
+  }) => Promise<boolean>;
 }
 
 const MODE_LIMITS: Record<RunMode, [number, number] | null> = {
@@ -33,14 +41,26 @@ export function Composer({
   writeEnabled = false,
   demo = false,
   focusToken = 0,
+  draft,
   onCreate,
 }: Props) {
-  const [task, setTask] = useState("");
-  const [mode, setMode] = useState<RunMode>("run");
+  const [task, setTask] = useState(draft?.task ?? "");
+  const [mode, setMode] = useState<RunMode>(draft?.mode ?? "run");
   const [n, setN] = useState(2);
-  const [workspace, setWorkspace] = useState("");
+  const [workspace, setWorkspace] = useState(draft?.workspace ?? "");
   const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<string[]>(draft?.files ?? []);
+  const [picker,setPicker] = useState<string | null>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  function changeSelection(next: string[]) {
+    let text = task;
+    for (const path of selected.filter(name => !next.includes(name))) {
+      const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      text = text.replace(new RegExp("(^|[\\s\\p{Script=Han}，。；：（(])@" + escaped + "(?=$|[\\s，。；：）)])", "gu"), "$1");
+    }
+    setTask(text);
+    setSelected(next);
+  }
 
   useEffect(() => {
     if (focusToken > 0) areaRef.current?.focus();
@@ -81,29 +101,38 @@ export function Composer({
         if (!task.trim() || busy) return;
         setBusy(true);
         try {
-          await onCreate({
+          const created = await onCreate({
             task: task.trim(),
             workspace: workspace.trim() || null,
             mode,
             n: limit ? n : null,
+            ...(mode !== "fanout" && selected.length ? {selected_files:selected} : {}),
           });
-          setTask("");
+          if (created) {
+            setTask("");
+            setSelected([]);
+          }
         } finally {
           setBusy(false);
         }
       }}
     >
-      <textarea
-        ref={areaRef}
-        value={task}
-        onChange={(event) => setTask(event.target.value)}
-        rows={2}
-        placeholder="要 agent 做什么？例如：修好 .tmp\work 里失败的测试"
+      {mode !== "fanout" && selected.length > 0 && <div className="work-chips">{selected.map(path =>
+        <span key={path} className="work-material">
+          <button type="button" aria-label={"预览已选文件 "+path} onClick={() => setPicker(path)}>{path} · 已选择</button>
+          <button type="button" aria-label={"移除 "+path} onClick={() => changeSelection(selected.filter(p => p !== path))}>×</button>
+        </span>)}</div>}
+      {picker !== null && <FilePicker workspace={workspace} selected={selected} setSelected={changeSelection}
+        initialPath={picker} close={()=>setPicker(null)}/>}
+      <TaskField area={areaRef} value={task} onChange={setTask} workspace={workspace}
+        mentions={mode !== "fanout" && selected.length < 24}
+        onFile={file => setSelected(names => names.includes(file) ? names : [...names, file])}
         className={`${field} w-full resize-y leading-relaxed placeholder:text-dim/60`}
       />
 
       <div className="flex flex-wrap items-center gap-2">
         <select
+          aria-label="运行模式"
           value={mode}
           onChange={(event) => setMode(event.target.value as RunMode)}
           className={`${field} shrink-0`}
@@ -116,6 +145,7 @@ export function Composer({
         {limit && (
           <input
             type="number"
+            aria-label="并发路数"
             value={n}
             min={limit[0]}
             max={limit[1]}
@@ -127,12 +157,14 @@ export function Composer({
 
         {/* 窄屏把 workspace 换到第二行，否则这个输入框会被挤成一条缝 */}
         <input
+          aria-label="工作区路径" autoComplete="off" spellCheck={false}
           value={workspace}
-          onChange={(event) => setWorkspace(event.target.value)}
+          onChange={(event) => {setWorkspace(event.target.value);changeSelection([]);}}
           placeholder="workspace（相对仓库根，留空 = 根目录）"
           className={`${field} min-w-0 flex-1 basis-full placeholder:text-dim/60 sm:basis-0`}
         />
 
+        {mode !== "fanout" && <button type="button" className={field} onClick={()=>setPicker("")}>选文件</button>}
         <button
           type="submit"
           disabled={busy}

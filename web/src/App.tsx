@@ -2,10 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "./api";
 import { buildTimeline } from "./blocks";
+import { evidenceIndex } from "./evidence";
+import type { Claim } from "./evidence";
+import { EvidencePanel } from "./components/EvidencePanel";
 import type { Block } from "./blocks";
 import { filterRuns } from "./groupRuns";
 import { ArtifactsPane } from "./components/ArtifactsPane";
 import { Composer } from "./components/Composer";
+import type { TaskDraft } from "./components/Composer";
+import { TeamInvestigation } from "./components/TeamInvestigation";
+import { ContextInspector } from "./components/ContextInspector";
+import { RunComparison } from "./components/RunComparison";
 import { ContinueBox } from "./components/ContinueBox";
 import { LoginForm } from "./components/LoginForm";
 import { RunList } from "./components/RunList";
@@ -16,12 +23,15 @@ import type { RunMode, RunSummaryRow, Session } from "./types";
 import { useRunStream } from "./useRunStream";
 
 type Artifact = Extract<Block, { kind: "artifact" }>;
+type RunView = "时间线" | "团队协作" | "上下文" | "运行对照";
+const panels: Record<RunView, string> = {时间线:"timeline", 团队协作:"team", 上下文:"context", 运行对照:"compare"};
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [runs, setRuns] = useState<RunSummaryRow[]>([]);
   const [current, setCurrent] = useState<RunSummaryRow | null>(null);
   const [nonce, setNonce] = useState(0);
+  const [continuation, setContinuation] = useState<{ runId: string; after: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** 没有后端时退回录像数据（GitHub Pages 就靠这个） */
   const [demo, setDemo] = useState(false);
@@ -29,6 +39,23 @@ export default function App() {
   const [artifactsOverride, setArtifactsOverride] = useState<boolean | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [composerFocus, setComposerFocus] = useState(0);
+  const [draft, setDraft] = useState<TaskDraft>();
+  const composing = useRef(false);
+  const [requested] = useState(() => new URLSearchParams(window.location.search));
+  const [section, setSection] = useState<{ runId: string; view: RunView } | undefined>(() => {
+    const runId = requested.get("run");
+    const view = (Object.keys(panels) as RunView[]).find(key => panels[key] === requested.get("panel"));
+    return runId && view ? {runId, view} : undefined;
+  });
+  const view = current && section?.runId === current.run_id && (section.view !== "团队协作" || current.mode === "team")
+    ? section.view : "时间线";
+  const openDraft = useCallback((next?: TaskDraft) => {
+    composing.current = true;
+    setCurrent(null);
+    setDraft(next);
+    setComposerFocus(value => value + 1);
+    setSidebarOpen(false);
+  }, []);
   /** 递增即让左栏展开当前选中项所在的组（新建 run 时用） */
   const [expandSignal, setExpandSignal] = useState(0);
   const [query, setQuery] = useState("");
@@ -104,8 +131,8 @@ export default function App() {
       // 选中的那条消失时清空——注意要在合并后的列表里找，否则刚创建的 run
       // 会因为"日志还没写出来"被误判成已删除，界面直接空掉（真踩过）
       const selected = currentRef.current;
-      if (!selected && merged[0]) {
-        setCurrent(merged[0]);
+      if (!selected && merged[0] && !composing.current) {
+        setCurrent(merged.find(row => row.run_id === requested.get("run")) ?? merged[0]);
       } else if (selected) {
         const row = merged.find((item) => item.run_id === selected.run_id);
         if (!row) {
@@ -121,7 +148,20 @@ export default function App() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-  }, []);
+  }, [requested]);
+
+  useEffect(() => {
+    if (!current && !composing.current) return;
+    const url = new URL(window.location.href);
+    if (current) {
+      url.searchParams.set("run", current.run_id);
+      url.searchParams.set("panel", panels[view]);
+    } else {
+      url.searchParams.delete("run");
+      url.searchParams.delete("panel");
+    }
+    window.history.replaceState(null, "", url);
+  }, [current?.run_id, view]);
 
   useEffect(() => {
     void (async () => {
@@ -138,13 +178,35 @@ export default function App() {
 
   const follow = current?.status === "running" || current?.status === "waiting";
 
-  const stream = useRunStream(current?.run_id ?? null, {
+  const requiresLogin = Boolean(current?.has_workspace_files && !session?.authenticated);
+  const stream = useRunStream(requiresLogin ? null : current?.run_id ?? null, {
     follow,
     nonce,
+    after: continuation?.runId === current?.run_id ? continuation?.after : undefined,
     onTerminal: () => void refreshRuns(),
   });
 
-  const timeline = useMemo(() => buildTimeline(stream.events), [stream.events]);
+  const events = useMemo(() => stream.events.filter(event => event.run_id === current?.run_id), [stream.events, current?.run_id]);
+  const timeline = useMemo(() => buildTimeline(events), [events]);
+  const evidence = useMemo(() => evidenceIndex(events), [events]);
+  const [shownClaim,setShownClaim] = useState<{run:string;claim:Claim} | null>(null);
+  function jumpToEvent(seq: number) {
+    if (!current) return;
+    const worker = events.some(event => event.seq === seq && event.type === "worker.tool.result");
+    setSection({runId: current.run_id, view: worker ? "团队协作" : "时间线"});
+    setShownClaim(null);
+    setShowTools(true);
+    requestAnimationFrame(() => {
+      const card = document.getElementById((worker ? "team-event-" : "proof-event-") + seq);
+      if (card) {
+        for (let p: HTMLElement | null = card; p; p = p.parentElement) {
+          if (p instanceof HTMLDetailsElement) p.open = true;
+        }
+        card.focus({preventScroll: true});
+        card.scrollIntoView({block: "center"});
+      }
+    });
+  }
 
   // 状态以**事件流**为准：列表里的 status 是刷新那一刻的快照，
   // run 刚暂停时它还是 running，审批按钮就会不出现（真踩过）
@@ -174,6 +236,7 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
+      if (target?.closest("dialog[open]")) return;
       const typing =
         !!target &&
         (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
@@ -189,7 +252,7 @@ export default function App() {
           target?.blur();
           return;
         }
-        setCurrent(null);
+        openDraft();
         return;
       }
 
@@ -203,7 +266,7 @@ export default function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [moveSelection]);
+  }, [moveSelection, openDraft]);
 
   // 只有 run 模式有对话上下文；fanout / team 是任务型的，接着聊没意义
   const canContinue =
@@ -216,30 +279,32 @@ export default function App() {
     if (!runId) return;
     try {
       await api.send(runId, text);
-      setCurrent((prev) => (prev ? { ...prev, status: "running" } : prev));
+      setContinuation({runId, after: stream.events.at(-1)?.seq ?? 0});
+      setCurrent((prev) => (prev?.run_id === runId ? { ...prev, status: "running" } : prev));
       setNonce((value) => value + 1);
       setError(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-  }, []);
+  }, [stream.events]);
 
   const resume = useCallback(
     async (runId: string, body: Record<string, unknown>) => {
       try {
         await api.resume(runId, body);
         // 续跑是新的子进程，事件追加到同一个日志——重新订阅才看得到后续
-        setCurrent((prev) => (prev ? { ...prev, status: "running" } : prev));
+        setContinuation({runId, after: stream.events.at(-1)?.seq ?? 0});
+        setCurrent((prev) => (prev?.run_id === runId ? { ...prev, status: "running" } : prev));
         setNonce((value) => value + 1);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
       }
     },
-    [],
+    [stream.events],
   );
 
   const create = useCallback(
-    async (body: { task: string; workspace: string | null; mode: RunMode; n: number | null }) => {
+    async (body: { task: string; workspace: string | null; mode: RunMode; n: number | null; selected_files?: string[] }) => {
       try {
         const created = await api.create(body);
         const placeholder: RunSummaryRow = {
@@ -254,6 +319,8 @@ export default function App() {
         };
         // 立刻同步 ref：紧接着的 refreshRuns 是异步的，别让它拿旧选中项把新的覆盖掉
         currentRef.current = placeholder;
+        composing.current = false;
+        setDraft(undefined);
         setCurrent(placeholder);
         // 新 run 的日志要等 CLI 起来才写出来，这期间后端列表里还没有它；
         // 先挂进 pending，否则 refreshRuns 会以为"选中的 run 没了"把界面清空
@@ -266,8 +333,10 @@ export default function App() {
         setExpandSignal((value) => value + 1);
         setError(null);
         void refreshRuns();
+        return true;
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
+        return false;
       }
     },
     [refreshRuns],
@@ -289,8 +358,8 @@ export default function App() {
     const run = currentRef.current;
     if (!run?.task) return;
     const mode: RunMode = run.mode === "fanout" || run.mode === "team" ? run.mode : "run";
-    void create({ task: run.task, workspace: run.workspace, mode, n: null });
-  }, [create]);
+    void create({ task: run.task, workspace: run.workspace, mode, n: null, selected_files:evidence.files });
+  }, [create,evidence.files]);
 
   const artifacts = useMemo(
     () => timeline.blocks.filter((block): block is Artifact => block.kind === "artifact"),
@@ -373,10 +442,7 @@ export default function App() {
         <button
           type="button"
           title="新对话（回到发起新任务）"
-          onClick={() => {
-            setCurrent(null);
-            setComposerFocus((value) => value + 1);
-          }}
+          onClick={() => openDraft()}
           className="shrink-0 whitespace-nowrap rounded-md border border-line px-2 py-0.5 text-[11.5px] text-dim transition-colors hover:border-dim/40 hover:text-text"
         >
           ＋<span className="hidden sm:inline"> 新对话</span>
@@ -419,6 +485,8 @@ export default function App() {
             runs={runs}
             currentRun={current?.run_id ?? null}
             onSelect={(run) => {
+              composing.current = false;
+              setDraft(undefined);
               setCurrent(run);
               setSidebarOpen(false);
             }}
@@ -460,12 +528,37 @@ export default function App() {
             elapsedMs={elapsedMs}
             showTools={showTools}
             onCancel={() => void cancel()}
-            onToggleTools={() => setShowTools((value) => !value)}
-            onToggleArtifacts={() => setArtifactsOverride(!artifactsVisible)}
+            onToggleTools={() => {
+              if (current) setSection({runId: current.run_id, view:"时间线"});
+              setShowTools(value => view === "时间线" ? !value : true);
+            }}
+            onToggleArtifacts={() => {
+              if (current) setSection({runId: current.run_id, view:"时间线"});
+              setArtifactsOverride(view === "时间线" ? !artifactsVisible : true);
+            }}
           />
+          {current && !requiresLogin && <nav className="work-nav" aria-label="运行视图">
+            {(["时间线", ...(current.mode === "team" ? ["团队协作" as const] : []), "上下文", "运行对照"] as const).map(name =>
+              <button type="button" key={name} aria-pressed={view === name}
+                onClick={() => setSection({runId: current.run_id, view: name})}>{name}</button>)}
+          </nav>}
 
           <div className="flex min-h-0 flex-1">
             <div ref={scrollRef} className="scroll-fade min-w-0 flex-1 overflow-y-auto">
+              {current && !requiresLogin && view !== "时间线" ? (
+                <div className="work-inspection" key={current.run_id + view}>
+                  {view === "团队协作" && <TeamInvestigation events={events}/>}
+                  {view === "上下文" && <ContextInspector runId={current.run_id} events={events}
+                    authenticated={Boolean(session?.authenticated)} demo={demo}/>}
+                  {view === "运行对照" && <>
+                    {session?.authenticated && current.task && <button className="work-draft-link" type="button"
+                      onClick={() => openDraft({task: current.task!, workspace: current.workspace ?? "",
+                        files: evidence.files, mode: current.mode === "team" ? "run" : "team"})}>用同题新建对照</button>}
+                    <RunComparison current={current} runs={runs} events={events}
+                      authenticated={Boolean(session?.authenticated)} demo={demo}/>
+                  </>}
+                </div>
+              ) : <>
               {current?.task && (
                 <div className="mx-auto w-full max-w-[1120px] px-5 pt-4">
                   <div className="rounded-lg border border-line/60 bg-panel/40 px-3.5 py-2">
@@ -473,10 +566,31 @@ export default function App() {
                     <div className="mt-0.5 text-[12.5px] leading-relaxed text-text/90">
                       {current.task}
                     </div>
+                    {evidence.files.length > 0 && (
+                      <div className="work-chips">
+                        {evidence.files.map(path => {
+                          const read = evidence.reads.filter(r => r.path === path).at(-1);
+                          const label = read?.kind === "source" ? "已读源码" : read ? "已读测试" : "已选择";
+                          const change = artifacts.filter(item => item.path === path).at(-1);
+                          return (
+                            <span key={path} className="work-material"><button disabled={!read} onClick={() => read && setShownClaim({
+                              run: current.run_id,
+                              claim: {text: path, reads: [read], targets: [], invalid: false},
+                            })}>
+                              {path} · {label}
+                            </button>{change && <button onClick={() => jumpToEvent(change.id)}>已修改 · 查看差异</button>}</span>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
-              <Timeline
+              {requiresLogin ? (
+                <p className="px-5 py-4 text-sm text-dim">登录后可查看这次运行的工作区文件和结论依据。</p>
+              ) : <Timeline
+                onJump={jumpToEvent}
+                evidence={evidence} onEvidence={claim=>current && setShownClaim({run:current.run_id,claim})}
                 blocks={timeline.blocks}
                 canAct={canAct}
                 waiting={liveStatus === "waiting"}
@@ -492,10 +606,12 @@ export default function App() {
                   const runId = currentRef.current?.run_id;
                   if (runId) void resume(runId, { answer: text });
                 }}
-              />
+              />}</>}
             </div>
 
-            {artifactsVisible && (
+            {shownClaim && current?.run_id===shownClaim.run && <EvidencePanel claim={shownClaim.claim} index={evidence}
+              close={()=>setShownClaim(null)} jump={jumpToEvent}/>}
+            {view === "时间线" && artifactsVisible && (
               // 窄屏不挤占时间线：产物仍然内联在时间线里
               <div className="hidden xl:flex">
                 <ArtifactsPane artifacts={artifacts} onClose={() => setArtifactsOverride(false)} />
@@ -507,10 +623,11 @@ export default function App() {
             <ContinueBox
               runId={current.run_id}
               onSend={sendMessage}
-              onExit={() => setCurrent(null)}
+              onExit={() => openDraft()}
             />
           ) : (
             <Composer
+              key={composerFocus} draft={draft}
               disabled={!session?.authenticated}
               writeEnabled={Boolean(session?.write_enabled)}
               demo={demo}
@@ -520,7 +637,7 @@ export default function App() {
           )}
 
           {/* 长任务滚上去看历史后，给一条回到底部的捷径（结论在最后） */}
-          {!atBottom && timeline.blocks.length > 0 && (
+          {view === "时间线" && !atBottom && timeline.blocks.length > 0 && (
             <button
               type="button"
               onClick={() => {

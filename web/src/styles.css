@@ -65,6 +65,46 @@ body,
   height: 100%;
 }
 
+.work-files,.work-proof {background:var(--color-panel); color:var(--color-text); padding:18px; border:1px solid var(--color-line); font-size:13px}
+.work-files {margin:auto; width:min(810px,94vw); max-height:86dvh; border-radius:12px}
+.work-proof {margin:0 0 0 auto; height:100dvh; max-height:100dvh; width:min(500px,96vw); overflow:auto}
+.work-files::backdrop,.work-proof::backdrop {background:var(--color-scrim)}
+.work-files header,.work-proof header,.work-file-location {display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px}
+.work-files h2,.work-proof h2 {font-size:18px; font-weight:650}
+.work-files button,.work-proof button,.work-claim button,.work-chips button {color:var(--color-accent); border-radius:5px; padding:4px 7px}
+.work-files button:hover,.work-proof button:hover,.work-claim button:hover {background:var(--color-panel2)}
+.work-files>input {width:100%; background:var(--color-bg); border:1px solid var(--color-line); border-radius:6px; padding:8px; margin-bottom:12px}
+.work-picker-body {display:flex; gap:12px; min-height:190px; max-height:55dvh}
+.work-picker-body ul,.work-picker-body section {flex:1; min-width:0; overflow:auto}
+.work-picker-body li {display:flex; align-items:center; justify-content:space-between; gap:6px; padding:3px 0; border-bottom:1px solid var(--color-line-soft)}
+.work-picker-body label {display:flex; min-width:0; gap:8px; align-items:center; overflow-wrap:anywhere; cursor:pointer}
+.work-files pre,.work-proof pre {overflow:auto; padding:10px; background:var(--color-code); border-radius:6px; margin:8px 0;font-size:12px}
+.work-files h3,.work-proof code {overflow-wrap:anywhere}
+.work-chips,.work-claim>div:last-child {display:flex; gap:6px; align-items:center; flex-wrap:wrap}
+.work-chips button {border:1px solid var(--color-line); color:var(--color-text); font-size:12px; overflow-wrap:anywhere}
+.work-proof section,.work-claim+.work-claim {border-top:1px solid var(--color-line); margin-top:10px; padding-top:10px}
+.work-proof h3 {font-weight:650; margin-bottom:4px}
+.work-proof small,.work-claim small {display:block; color:var(--color-dim); font-size:12px}
+.work-proof .work-command {white-space:pre-wrap; overflow-wrap:anywhere}
+.work-chips {margin-top:6px}
+.work-material {display:inline-flex; align-items:center; max-width:100%; border:1px solid var(--color-line); border-radius:6px}
+.work-material button {border:0}
+.work-material button+button {border-left:1px solid var(--color-line-soft)}
+.work-task-field {position:relative}
+.work-mentions {position:absolute; z-index:10; inset:auto 0 100%; max-height:min(250px,32dvh); overflow:auto; padding:4px; background:var(--color-panel); border:1px solid var(--color-line); border-radius:8px}
+.work-mentions button,.work-mentions p {display:block; width:100%; text-align:left; font-size:13px; padding:5px 8px; overflow-wrap:anywhere}
+.work-mentions button[aria-selected=true],.work-mentions button:hover {background:var(--color-panel2); color:var(--color-accent)}
+.work-nav {display:flex; flex-wrap:wrap; align-items:stretch; gap:4px; padding:0 12px; border-bottom:1px solid var(--color-line); background:var(--color-panel)}
+.work-nav button {padding:8px 10px; border-bottom:2px solid transparent; font-size:13px; color:var(--color-dim)}
+.work-nav button[aria-pressed=true] {color:var(--color-text); font-weight:600; border-color:var(--color-accent)}
+.work-nav button:hover {color:var(--color-accent)}
+.work-inspection {width:100%; max-width:1280px; padding:16px clamp(10px,2vw,24px); margin:auto}
+.work-draft-link {display:block; margin:0 0 10px auto; border:1px solid var(--color-line); border-radius:6px; padding:5px 9px; font-size:12px; color:var(--color-accent)}
+.work-test-link {font-size:12px; overflow-wrap:anywhere}
+.work-claim small {overflow-wrap:anywhere}
+[id^="proof-event-"]:focus {outline:2px solid var(--color-accent); outline-offset:2px; border-radius:6px}
+@media (max-width:650px) {.work-picker-body {flex-direction:column; max-height:63dvh}.work-picker-body ul {min-height:110px}}
+
 body {
   margin: 0;
   background:
