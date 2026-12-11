@@ -30,6 +30,10 @@ def failed(message: ToolMessage) -> bool:
 def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int):
     costs = [estimate([m.type, m.content, getattr(m, "tool_calls", []),
                        getattr(m, "tool_call_id", None)]) for m in messages]
+    for i, message in enumerate(messages):
+        if isinstance(message, HumanMessage) and isinstance(message.content, list):
+            costs[i] += sum(b.get("estimated_tokens", 0) for b in message.content
+                            if isinstance(b, dict) and b.get("type") == "image_url")
     before = sum(costs) + schema_tokens
     total = before
     selected = list(messages)
@@ -68,7 +72,8 @@ def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int):
     report = {
         "estimate_before": before, "estimate_after": total, "limit": limit,
         "schema_tokens": schema_tokens, "messages": len(messages),
-        "user_messages": sum(isinstance(m, HumanMessage) and m.name != "project_memory" for m in messages),
+        "user_messages": sum(isinstance(m, HumanMessage) and m.name not in {"project_memory", "workspace_context"}
+                             for m in messages),
         "changes": changes, "fits": total <= limit,
         "sources": [{"kind": m.type, "name": m.name, "call_id": getattr(m, "tool_call_id", None)}
                     for m in selected if not isinstance(m, SystemMessage)],

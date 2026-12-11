@@ -1,6 +1,7 @@
 import type { ReadProof, RunEvent, TestProof } from "./types";
 
-export interface Reading extends ReadProof {
+export interface Reading extends Omit<ReadProof, "kind"> {
+  kind: ReadProof["kind"] | "document";
   seq: number;
   worker?: number;
   round?: number;
@@ -10,10 +11,11 @@ export interface Execution extends TestProof {
   output: string;
 }
 export interface Claim {
+  at: number;
   text: string;
   reads: Reading[];
   targets: string[];
-  invalid: boolean;
+  unmatched: string[];
 }
 
 export function evidenceIndex(events: RunEvent[]) {
@@ -22,6 +24,10 @@ export function evidenceIndex(events: RunEvent[]) {
   const reads: Reading[] = [];
   const tests: Execution[] = [];
   for (const e of events) {
+    if (e.type === "chat.materials" && e.run_id === start?.run_id) {
+      reads.push(...e.data.sources.map(source => ({ ...source, seq: e.seq })));
+      continue;
+    }
     if (
       e.run_id !== start?.run_id ||
       (e.type !== "tool.result" && e.type !== "worker.tool.result") ||
@@ -53,16 +59,16 @@ export function resolveClaim(
   at: number,
   index: EvidenceIndex,
 ): Claim {
-  const claim: Claim = { text: "", reads: [], targets: [], invalid: false };
+  const claim: Claim = { at, text: "", reads: [], targets: [], unmatched: [] };
   claim.text = line
-    .replace(/【(读取|用例):([^】]+)】/g, (_, kind: string, value: string) => {
+    .replace(/【(读取|用例):([^】]*)】/g, (_, kind: string, value: string) => {
       if (kind === "用例") {
         if (
           value.includes("::") &&
           index.files.includes(value.split("::")[0]!)
         ) {
           if (!claim.targets.includes(value)) claim.targets.push(value);
-        } else claim.invalid = true;
+        } else claim.unmatched.push(`用例 ${value}`);
       } else {
         const match = /^([\da-f]{12}):L?(\d+)-L?(\d+)$/.exec(value);
         const proof =
@@ -80,7 +86,7 @@ export function resolveClaim(
             .slice(first - proof.start, last - proof.start + 1)
             .join("\n");
           claim.reads.push({ ...proof, start: first, end: last, excerpt });
-        } else claim.invalid = true;
+        } else claim.unmatched.push(`读取 ${value}`);
       }
       return "";
     })
@@ -95,6 +101,25 @@ export const resultLabels: Record<TestProof["status"], string> = {
   not_collected: "未收集到",
   error: "执行错误",
 };
-export function lastExecution(index: EvidenceIndex, target: string) {
-  return index.tests.filter((t) => t.node_id === target).at(-1);
+export function executionForClaim(index: EvidenceIndex, target: string, at: number) {
+  const matching = index.tests.filter(t => t.node_id === target);
+  // Prefer what was known at the time. Otherwise show the first later verification.
+  return matching.filter(t => t.seq <= at).at(-1) ?? matching[0];
+}
+
+type AnswerPart = { text: string; claim?: Claim };
+
+export function answerParts(text: string, seq: number, index: EvidenceIndex) {
+  const parts: AnswerPart[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (/【(?:读取|用例):/.test(line)) {
+      const claim = resolveClaim(line, seq, index);
+      parts.push({ text: claim.text, claim });
+    } else {
+      const last = parts.at(-1);
+      if (last && !last.claim) last.text += "\n" + line;
+      else parts.push({ text: line });
+    }
+  }
+  return parts;
 }

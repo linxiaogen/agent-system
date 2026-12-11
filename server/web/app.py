@@ -39,6 +39,8 @@ from server.web import auth, runner
 from server.web import studio_memory, studio_regressions
 from server.web import workspace as workspace_browser
 from server.web import context_inspection
+from server.web import chat_library
+from server import chat_materials
 from server.tools.materials import validate_files
 from server.studio.memory import DEFAULT_PROJECT, ProjectName
 from server.web import runs as runstore
@@ -59,6 +61,7 @@ app.include_router(studio_memory.router)
 app.include_router(studio_regressions.router)
 app.include_router(workspace_browser.router)
 app.include_router(context_inspection.router)
+app.include_router(chat_library.router)
 
 
 @app.exception_handler(runner.CapacityError)
@@ -94,18 +97,25 @@ def _is_https(request: Request) -> bool:
 
 
 @app.get("/api/runs")
-def api_runs() -> dict[str, Any]:
+def api_runs(request: Request) -> dict[str, Any]:
     """最近的 run 列表（新的在前）。"""
     items = runstore.list_runs()
+    if not auth.authenticated(request):
+        for item in items:
+            if item.get("private_materials"):
+                item.update(task=None, workspace=None)
     return {"runs": items, "count": len(items)}
 
 
 @app.get("/api/runs/{run_id}")
-def api_run(run_id: str) -> dict[str, Any]:
+def api_run(run_id: str, request: Request) -> dict[str, Any]:
     _checked(run_id)
     path = runstore.event_path(run_id)
     if path.exists():
-        return runstore.summarise(path)
+        item = runstore.summarise(path)
+        if item.get("private_materials") and not auth.authenticated(request):
+            item.update(task=None, workspace=None)
+        return item
     # Web 刚起的 run 可能还没写出第一行日志；这时给个"运行中"的占位而不是 404，
     # 否则前端一发起就报错（真机踩过）。
     if runner.is_known(run_id):
@@ -123,13 +133,15 @@ def api_run(run_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/runs/{run_id}/history")
-async def api_history(run_id: str) -> dict[str, Any]:
+async def api_history(run_id: str, request: Request) -> dict[str, Any]:
     """快照列表：M5 的时间旅行数据源（第几步、消息数、checkpoint）。"""
     _checked(run_id)
     if not runstore.event_path(run_id).exists():
         raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
 
     db = runstore.db_path()
+    if runstore.event_path(run_id).with_suffix(".private").exists():
+        auth.require(request)
     if not db.exists():
         return {"run_id": run_id, "snapshots": []}
 
@@ -153,7 +165,9 @@ async def _stream(run_id: str, after: int, follow: bool, debug: bool, private_me
     idle = 0
     while True:
         events, offset = runstore.read_events_from(run_id, offset)
-        if not private_memory and any(e["type"] == "run.started" and e["data"].get("selected_files") for e in events):
+        if not private_memory and (runstore.event_path(run_id).with_suffix(".private").is_file() or any(
+            e["type"] == "chat.materials" or e["type"] == "run.started" and e["data"].get("selected_files")
+            for e in events)):
             return
         fresh = [event for event in events if int(event.get("seq") or 0) > after]
         for event in fresh:
@@ -198,7 +212,8 @@ async def api_events(
     authenticated = auth.authenticated(request)
     if debug:
         auth.require(request)
-    if not authenticated and (runstore.first_event(path) or {}).get("data", {}).get("selected_files"):
+    if not authenticated and (path.with_suffix(".private").exists() or
+            (runstore.first_event(path) or {}).get("data", {}).get("selected_files")):
         raise HTTPException(status_code=401, detail="登录后可查看含工作区文件的运行记录")
 
     try:
@@ -230,6 +245,7 @@ class RunRequest(BaseModel):
     mode: str = "run"
     n: int | None = None
     selected_files: list[str] = Field(default_factory=list, max_length=24)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=chat_materials.MAX_FILES)
 
 
 class ResumeRequest(BaseModel):
@@ -240,6 +256,7 @@ class ResumeRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=chat_materials.MAX_FILES)
 
 
 @app.get("/api/auth/session")
@@ -361,6 +378,9 @@ def api_create_run(body: RunRequest) -> dict[str, Any]:
 
     try:
         workspace = runner.resolve_workspace(body.workspace)
+        if body.attachment_ids:
+            with chat_materials.database(runstore.db_path()) as db:
+                chat_materials.attachments(db, workspace, body.attachment_ids)
         selected_files = []
         if body.selected_files:
             if body.mode not in {"run", "team"}:
@@ -374,6 +394,7 @@ def api_create_run(body: RunRequest) -> dict[str, Any]:
         handle = runner.start_run(
             task=body.task, workspace=workspace, run_id=run_id, mode=body.mode, n=n,
             **({"selected_files":selected_files} if selected_files else {}),
+            **({"attachment_ids":body.attachment_ids} if body.attachment_ids else {}),
         )
     except OSError as exc:  # noqa: BLE001 - 起不来要给出可读原因
         raise HTTPException(status_code=500, detail=f"启动失败：{exc}") from exc
@@ -412,7 +433,16 @@ def api_chat(run_id: str, body: ChatRequest) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail="这个 run 停在审批/提问上，先处理它")
 
     try:
-        handle = runner.start_chat(run_id, body.text)
+        if body.attachment_ids:
+            from server.studio.case import workspace_for
+            workspace = runner.resolve_workspace(summary["workspace"])
+            if workspace == workspace_for(run_id):
+                raise ValueError("附件仅适用于通用对话")
+            with chat_materials.database(runstore.db_path()) as db:
+                chat_materials.attachments(db, workspace, body.attachment_ids)
+        handle = runner.start_chat(run_id, body.text, **({"attachment_ids":body.attachment_ids} if body.attachment_ids else {}))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     except OSError as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=f"启动失败：{exc}") from exc
     return {"run_id": run_id, "pid": handle.pid}

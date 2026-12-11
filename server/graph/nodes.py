@@ -19,9 +19,10 @@ from langgraph.config import get_stream_writer
 from langgraph.types import interrupt
 
 from server.graph.policy import approval_reason, decision_status, pending_tool_calls
-from server.graph.context import select_context, settings_int
+from server.graph.context import select_context
+from server.graph.model_input import input_limit, invoke_recorded
 from server.graph.state import AgentState
-from server.obs import dump_message, dump_messages
+from server.obs import dump_message
 
 SYSTEM_PROMPT = """你是一个在本地工作区里干活的工程 agent。
 
@@ -59,6 +60,7 @@ def make_call_model(
     system_prompt: str = SYSTEM_PROMPT,
     before_model: Callable | None = None,
     schema_tokens: int = 0,
+    image_loader: Callable | None = None,
 ) -> Callable[..., Any]:
     """返回一个 LangGraph 节点函数（异步）。
 
@@ -82,9 +84,7 @@ def make_call_model(
 
         prompt = system_prompt.replace("__WORKSPACE__", state["workspace"])
         messages = [SystemMessage(content=prompt), *state["messages"]]
-        window = settings_int("AGENT_CONTEXT_WINDOW", 65536)
-        reserve = settings_int("AGENT_OUTPUT_RESERVE", 4096)
-        messages, context = select_context(messages, schema_tokens, max(1, window - reserve))
+        messages, context = select_context(messages, schema_tokens, input_limit())
         selection = logger.log("context.selected", step=budget["steps_used"], **context)
         if not context["fits"]:
             reason = "必要上下文已超过输入窗口，请缩小任务范围或调整上下文配置。"
@@ -94,14 +94,9 @@ def make_call_model(
         # Link the private snapshot to this selection even when workers share a step.
         metadata = (config or {}).get("metadata", {})
         attribution = {k: metadata[k] for k in ("worker", "round") if type(metadata.get(k)) is int}
-        logger.log(
-            "llm.request",
-            step=budget["steps_used"],
-            context_seq=getattr(selection, "seq", None),
-            **attribution,
-            messages=dump_messages(messages),
-        )
-        reply = await model.ainvoke(messages)
+        reply = await invoke_recorded(model, logger, messages, image_loader=image_loader,
+                                      context_seq=getattr(selection, "seq", None), step=budget["steps_used"],
+                                      **attribution)
         usage = getattr(reply, "usage_metadata", None) or {}
         budget["tokens_used"] += int(usage.get("total_tokens", 0) or 0)
         # M5：进度事件走 LangGraph 原生的 custom 流，翻译层负责变成领域事件。

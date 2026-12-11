@@ -1,9 +1,11 @@
 import { formatDuration } from "../blocks";
+import { modeName } from "../runModes";
 import type { Budget } from "../blocks";
 import type { RunSummaryRow } from "../types";
 
 interface Props {
   run: RunSummaryRow | null;
+  showRunId: boolean;
   /** 实时状态（来自事件流）；为空时退回 run.status */
   status?: string | null;
   budget: Budget | null;
@@ -25,6 +27,7 @@ const buttonClass =
 
 export function StatusBar({
   run,
+  showRunId,
   status,
   budget,
   connected,
@@ -62,13 +65,13 @@ export function StatusBar({
   return (
     <div className="flex h-10 shrink-0 items-center gap-2 overflow-hidden border-b border-line px-3 text-[11.5px] text-dim sm:gap-3 sm:px-5">
       {/* 窄屏只留尾部：完整 run_id 会把右边的按钮挤出屏幕 */}
-      <span className="max-w-[86px] truncate font-mono text-[12px] text-text sm:max-w-none">
+      {showRunId && <><span className="max-w-[86px] truncate font-mono text-[12px] text-text sm:max-w-none">
         {run.run_id}
       </span>
 
-      <span className="hidden h-3 w-px bg-line sm:block" />
+      <span className="hidden h-3 w-px bg-line sm:block" /></>}
       <span className={`tnum shrink-0 whitespace-nowrap ${paused ? "text-warn" : ""}`}>
-        {run.mode}
+        {modeName(run.mode)}
         <span className="text-dim/50"> · </span>
         {shown}
       </span>

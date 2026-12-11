@@ -16,6 +16,7 @@ interface Call {
   mode: string | null;
   worker: number | null;
   round: number | null;
+  has_compressed?: boolean;
 }
 
 interface Input {
@@ -43,7 +44,7 @@ interface Inspection {
   selected: Snapshot | null;
 }
 
-const formLabels = { compressed: "已压缩", original: "未压缩", unknown: "压缩状态未知" };
+const number = new Intl.NumberFormat("zh-CN");
 const roleLabels: Record<string, string> = {
   system: "系统指令", ai: "助手消息", assistant: "助手消息",
   human: "用户角色消息", user: "用户角色消息", tool: "工具输出", unknown: "消息",
@@ -55,6 +56,7 @@ function formatCall(call: Call) {
   if (call.worker != null) parts.push(`Worker ${call.worker + 1}`);
   else if (call.mode === "team" && typeof call.step !== "string") parts.push("执行者未记录");
   if (call.step != null) parts.push(typeof call.step === "number" ? `步骤 ${call.step}` : call.step);
+  if (call.has_compressed) parts.push("含压缩");
   return parts.join(" · ");
 }
 
@@ -63,6 +65,8 @@ function display(value: unknown) {
 }
 
 function messageLabel(message: Input, snapshot: Snapshot) {
+  if (message.name === "workspace_context") return "工作区资料与记忆";
+  if (message.role === "human" && Array.isArray(message.content)) return "用户请求与附件";
   if (message.name === "project_memory") return "项目记忆";
   if (message.role === "tool" && message.name === "read_file") return "读文件输出";
   if (["human", "user"].includes(message.role)
@@ -72,8 +76,27 @@ function messageLabel(message: Input, snapshot: Snapshot) {
 
 export function ContextSnapshot({ snapshot }: { snapshot: Snapshot }) {
   const { selection, requests, messages, selected_files } = snapshot;
+  const base = useId();
+  const firstCompressed = messages?.findIndex(m => m.form === "compressed") ?? -1;
+  const before = selection?.estimate_before;
+  const after = selection?.estimate_after;
+  const hasEstimates = before != null && after != null;
   return (
     <>
+      {firstCompressed >= 0 && <section className="ci-compression">
+        <div><h3>本次调用已压缩</h3>
+          {hasEstimates && <p>估算输入 <strong>{number.format(before)} → {number.format(after)}</strong> token</p>}
+          {selection?.limit != null && <small>输入上限 {number.format(selection.limit)} token</small>}
+        </div>
+        <button type="button" onClick={() => {
+          const row = document.getElementById(base + firstCompressed);
+          if (row instanceof HTMLDetailsElement) {
+            row.open = true;
+            row.querySelector("summary")?.focus({preventScroll: true});
+            row.scrollIntoView({block: "start"});
+          }
+        }}>查看压缩前后</button>
+      </section>}
       {requests.length > 0 && (
         <details className="ci-requests">
           <summary>截至本次调用的用户请求（{requests.length}）</summary>
@@ -90,28 +113,29 @@ export function ContextSnapshot({ snapshot }: { snapshot: Snapshot }) {
         <>
           <div className="ci-message-heading">
             <h3>模型输入 <span>（{messages.length} 条）</span></h3>
-            {selection?.estimate_before != null && selection.estimate_after != null && (
-              <small>估算 token {selection.estimate_before.toLocaleString()} → {selection.estimate_after.toLocaleString()}
-                {selection.limit != null && ` / 上限 ${selection.limit.toLocaleString()}`}</small>
-            )}
+            {firstCompressed < 0 && hasEstimates && <small>
+              估算输入 {number.format(after)} token
+              {selection?.limit != null && ` / 上限 ${number.format(selection.limit)}`}
+            </small>}
           </div>
           {messages.map((m, index) => {
             const label = messageLabel(m, snapshot);
             return (
-              <details className="ci-message" key={index} open={label === "用户请求" || undefined}>
+              <details className="ci-message" key={index} id={base + index} data-form={m.form}
+                open={label === "用户请求" || undefined}>
                 <summary>
                   <span className="ci-index">{index + 1}</span> <strong>{label}</strong>
                   {m.name && <code>{m.name}</code>}
                   {m.path && <code>{m.path}</code>}
-                  <span className={`ci-form ci-${m.form}`}>{formLabels[m.form]}</span>
+                  {m.form === "compressed" && <span className="ci-form ci-compressed">已压缩</span>}
+                  {m.form === "unknown" && <span className="ci-form">压缩状态未知</span>}
                 </summary>
                 {m.call_id && <small>工具调用 ID <code>{m.call_id}</code></small>}
-                {m.content != null && m.content !== "" && <pre>{display(m.content)}</pre>}
-                {m.original_output !== undefined && (
-                  <details className="ci-receipt"><summary>查看压缩前的工具输出</summary>
-                    <pre>{m.original_output}</pre>
-                  </details>
-                )}
+                {m.form === "compressed" ? <div className="ci-receipt">
+                  <section><h4>压缩前 · 工具原文</h4>{m.original_output !== undefined
+                    ? <pre>{m.original_output || "（空输出）"}</pre> : <p>未记录可对应的原文。</p>}</section>
+                  <section><h4>压缩后 · 模型输入</h4><pre>{display(m.content) || "（空输入）"}</pre></section>
+                </div> : m.content != null && m.content !== "" && <pre>{display(m.content)}</pre>}
                 {m.tool_calls?.map((call, i) => (
                   <div key={i}><small>调用 {call.name} <code>{call.id}</code></small>
                     <pre>{display(call.args)}</pre>
@@ -169,6 +193,7 @@ function PrivateInspection({ runId, events }: Pick<Props, "runId" | "events">) {
   if (!data) return <p role="status">正在读取调用记录…</p>;
   if (!data.calls.length) return <p role="status">这份日志里没有模型请求快照。</p>;
   const selected = data.selected;
+  const recentCompressed = data.calls.filter(call => call.has_compressed).at(-1);
   return (
     <>
       <div className="ci-picker">
@@ -176,6 +201,8 @@ function PrivateInspection({ runId, events }: Pick<Props, "runId" | "events">) {
         <select id={selector} value={seq ?? selected?.seq ?? ""} onChange={e => setSeq(Number(e.target.value))}>
           {data.calls.map(call => <option key={call.seq} value={call.seq}>{formatCall(call)}</option>)}
         </select>
+        {recentCompressed && !data.calls.find(c => c.seq === (seq ?? selected?.seq))?.has_compressed &&
+          <button type="button" onClick={() => setSeq(recentCompressed.seq)}>定位最近的压缩调用</button>}
         {data.model && <small>运行模型 {data.model}</small>}
       </div>
       {selected && (seq === null || selected.seq === seq)

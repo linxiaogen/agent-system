@@ -30,7 +30,8 @@ def connection(path: Path):
 
 def projects(path: Path) -> list[str]:
     with connection(path) as db:
-        return [r[0] for r in db.execute("SELECT DISTINCT project FROM studio_memory ORDER BY project")]
+        return [r[0] for r in db.execute(
+            "SELECT DISTINCT project FROM studio_memory WHERE project NOT LIKE 'workbench:%' ORDER BY project")]
 
 
 def list_notes(path: Path, project: str, *, active_only: bool = False) -> list[dict]:

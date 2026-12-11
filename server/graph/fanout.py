@@ -29,11 +29,12 @@ import time
 from pathlib import Path
 from typing import Annotated, Any, Callable, TypedDict
 
-from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send
 
 from server.obs import NullLogger
+from server.chat_materials import RunUploads
+from server.graph.model_input import ask_role
 
 _IGNORED_DIRS = {
     ".git", "__pycache__", ".venv", "venv", "node_modules",
@@ -197,6 +198,7 @@ def build_fanout_agent(
     n: int = 3,
     checkpointer: Any | None = None,
     usage: dict[str, int] | None = None,
+    uploads: RunUploads | None = None,
 ) -> Callable:
     """装配扇出图：planner →（Send×N）→ worker×N → reduce。
 
@@ -216,15 +218,8 @@ def build_fanout_agent(
         """拆任务，然后用 Command(goto=[Send, Send, ...]) 把 N 路一起发出去。"""
         start = time.perf_counter()
         context = workspace_context(state["workspace"])
-        messages = [
-            SystemMessage(content=PLANNER_PROMPT.format(n=width)),
-            HumanMessage(
-                content=f"任务：{state['task']}\n\n工作区概览：\n{context}"
-            ),
-        ]
-        logger.log("llm.request", step="planner", messages=[m.model_dump() for m in messages])
-        # 节点一律 async：阻塞调用会把整张图卡住，Send 的并发也就退化成串行
-        reply = await model.ainvoke(messages)
+        reply = await ask_role(model, logger, PLANNER_PROMPT.format(n=width),
+                               f"任务：{state['task']}\n\n工作区概览：\n{context}", uploads, step="planner")
         _count(reply)
         text = str(getattr(reply, "content", reply) or "")
         logger.log("llm.response", step="planner", message=text)
@@ -255,18 +250,9 @@ def build_fanout_agent(
     async def worker(state: dict) -> dict:
         """一路 worker：一个子任务，一次模型调用，返回一条 finding 交给 reducer。"""
         start = time.perf_counter()
-        messages = [
-            SystemMessage(content=WORKER_PROMPT),
-            HumanMessage(
-                content=(
-                    f"总任务：{state['task']}\n\n"
-                    f"你负责的子任务：{state['subtask']}\n\n"
-                    f"《工作区材料》\n{state.get('context', '')}"
-                )
-            ),
-        ]
-        logger.log("llm.request", step=f"worker-{state['index']}", messages=[m.model_dump() for m in messages])
-        reply = await model.ainvoke(messages)
+        human = (f"总任务：{state['task']}\n\n你负责的子任务：{state['subtask']}\n\n"
+                 f"《工作区材料》\n{state.get('context', '')}")
+        reply = await ask_role(model, logger, WORKER_PROMPT, human, uploads, step=f"worker-{state['index']}")
         _count(reply)
         text = str(getattr(reply, "content", reply) or "")
         logger.log("llm.response", step=f"worker-{state['index']}", message=text)
@@ -289,12 +275,8 @@ def build_fanout_agent(
             f"### 子任务 {item['index'] + 1}：{item['subtask']}\n{item['text']}"
             for item in findings
         )
-        messages = [
-            SystemMessage(content=REDUCE_PROMPT),
-            HumanMessage(content=f"总任务：{state['task']}\n\n各方结论：\n{body}"),
-        ]
-        logger.log("llm.request", step="reduce", messages=[m.model_dump() for m in messages])
-        reply = await model.ainvoke(messages)
+        reply = await ask_role(model, logger, REDUCE_PROMPT,
+                               f"总任务：{state['task']}\n\n各方结论：\n{body}", uploads, step="reduce")
         _count(reply)
         summary = str(getattr(reply, "content", reply) or "")
         logger.log("llm.response", step="reduce", message=summary)

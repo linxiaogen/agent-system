@@ -71,6 +71,7 @@ def test_interleaved_team_workers_with_reused_tool_ids_and_steps():
     assert (b["content"], b["form"]) == ("B原文", "original")
     assert "original_output" not in b
     assert [c["seq"] for c in old["calls"]] == [7, 8, 10]
+    assert [c["has_compressed"] for c in old["calls"]] == [False, True, False]
     assert old["calls"][-1]["worker"] is None
     assert old["selected"]["selection"] is None
     assert old["selected"]["messages"][0]["form"] == "unknown"

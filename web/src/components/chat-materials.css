@@ -1,0 +1,22 @@
+.upload-action,.chat-library button {border:1px solid var(--color-line);border-radius:.4rem;padding:.28rem .6rem;cursor:pointer}
+.upload-action {position:relative;display:inline-flex;align-items:center;overflow:hidden}
+.upload-action input {position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.upload-action:focus-within,.chat-library button:focus-visible {outline:2px solid var(--color-accent);outline-offset:2px}
+.chat-library {margin:auto;padding:1.2rem;width:min(32rem,94vw);max-height:85dvh;overflow:auto;border:1px solid var(--color-line);border-radius:.75rem;background:var(--color-panel);color:var(--color-text);font-size:.85rem}
+.chat-library::backdrop {background:#0009}
+.chat-library header,.library-row {display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.chat-library header small,.library-row small {display:block;color:var(--color-dim);overflow-wrap:anywhere}
+.chat-library h2 {font-size:1.1rem;font-weight:600}
+.chat-library h3 {font-size:.95rem;font-weight:600}
+.chat-library section {border-top:1px solid var(--color-line);margin-top:1rem;padding-top:1rem}
+.chat-library section > p {color:var(--color-dim);margin:.35rem 0 .65rem;line-height:1.5}
+.library-row {margin:.4rem 0;overflow-wrap:anywhere}
+.library-row label {display:flex;align-items:baseline;gap:.5rem}
+.chat-library textarea {display:block;width:100%;padding:.4rem;background:var(--color-bg);border:1px solid var(--color-line);border-radius:.35rem;margin:.6rem 0}
+.chat-library button:disabled {opacity:.5}
+.chat-error {color:var(--color-err);font-size:.8rem}
+.chat-receipt {border:1px solid var(--color-line);border-radius:.5rem;padding:.5rem .8rem;font-size:.79rem}
+.chat-receipt summary {cursor:pointer}
+.chat-receipt small {color:var(--color-dim);margin-left:.45rem}
+.chat-receipt details,.chat-receipt p,.chat-receipt pre {margin-top:.45rem}
+.chat-receipt pre {white-space:pre-wrap;overflow-wrap:anywhere}

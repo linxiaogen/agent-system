@@ -1,10 +1,8 @@
 import { demoEvents } from "./demo";
-import { evidenceIndex, resolveClaim } from "./evidence";
-import type { Claim, EvidenceIndex } from "./evidence";
+import { evidenceIndex } from "./evidence";
 import type { RunEvent, RunSummaryRow, Usage } from "./types";
 
-const modeNames: Record<string, string> = { run: "单 Agent", team: "团队", fanout: "并行分派" };
-export const modeName = (mode: string) => modeNames[mode] ?? (mode || "未知模式");
+export { modeName } from "./runModes";
 
 export function taskMatch(a: Pick<RunSummaryRow, "task">, b: Pick<RunSummaryRow, "task">) {
   const left = a.task?.trim();
@@ -84,6 +82,7 @@ type Result = Extract<RunEvent, { type: "tool.result" | "worker.tool.result" }>;
 type Call = Extract<RunEvent, { type: "tool.call" | "worker.tool.call" }>;
 export interface FileRead {
   seq: number;
+  kind?: "source" | "test_file";
   worker?: number;
   round?: number;
   output: string;
@@ -115,7 +114,7 @@ function recordedReads(events: RunEvent[]) {
     const key = path.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
     const entries = reads.get(key) ?? [];
     entries.push({
-      seq: e.seq, output: e.data.output ?? read?.excerpt ?? "",
+      seq: e.seq, kind: read?.kind, output: e.data.output ?? read?.excerpt ?? "",
       worker: e.type === "worker.tool.result" ? e.data.worker : undefined,
       round: e.type === "worker.tool.result" ? e.data.round : undefined,
       range: read ? `L${read.start}–${read.end}` : undefined,
@@ -228,20 +227,3 @@ export function summarizeComparison(row: RunSummaryRow, input: RunEvent[], authe
 }
 
 export type ComparisonSummary = NonNullable<ReturnType<typeof summarizeComparison>>;
-
-type AnswerPart = { text: string; claim?: Claim };
-
-export function answerParts(text: string, seq: number, index: EvidenceIndex) {
-  const parts: AnswerPart[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    if (/【(?:读取|用例):/.test(line)) {
-      const claim = resolveClaim(line, seq, index);
-      parts.push({ text: claim.text, claim });
-    } else {
-      const last = parts.at(-1);
-      if (last && !last.claim) last.text += "\n" + line;
-      else parts.push({ text: line });
-    }
-  }
-  return parts;
-}

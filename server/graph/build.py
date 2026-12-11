@@ -31,6 +31,7 @@ def build_agent(
     interrupt_before: list[str] | None = None,
     interrupt_after: list[str] | None = None,
     before_model: Any | None = None,
+    image_loader: Any | None = None,
 ):
     """装配并编译 agent 图。
 
@@ -51,7 +52,7 @@ def build_agent(
     builder = StateGraph(AgentState)
     builder.add_node("agent", make_call_model(
         model=bound_model, logger=logger, system_prompt=system_prompt, before_model=before_model,
-        schema_tokens=estimate([convert_to_openai_tool(tool) for tool in tools]),
+        schema_tokens=estimate([convert_to_openai_tool(tool) for tool in tools]), image_loader=image_loader,
     ))
     builder.add_node("tools", ToolNode(tools, handle_tool_errors=True))
     # M2：危险调用先过这道闸；interrupt() 在节点里挂起，等人

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { formatDuration } from "../blocks";
-import { resultLabels } from "../evidence";
+import { answerParts, resultLabels } from "../evidence";
 import type { EvidenceIndex, Execution } from "../evidence";
 import {
-  answerParts, comparisonCandidates, readComparisonSnapshot, modeName, privateNotice, summarizeComparison, taskMatch,
+  comparisonCandidates, readComparisonSnapshot, modeName, privateNotice, summarizeComparison, taskMatch,
 } from "../runComparison";
-import type { ComparisonSummary, SnapshotResult } from "../runComparison";
+import type { ComparisonSummary, FileRead, SnapshotResult } from "../runComparison";
 import type { RunEvent, RunSummaryRow } from "../types";
 import { Markdown } from "./Markdown";
 import "./RunComparison.css";
@@ -42,11 +43,11 @@ function Conclusion({ event, index }: { event: NonNullable<ComparisonSummary["co
           <Markdown text={text} />
           {claim && <details>
             <summary>查看本条依据</summary>
-            {claim.invalid && <p className="rc-muted">有引用未能匹配到本次运行的原始记录。</p>}
+            {claim.unmatched.length > 0 && <p className="rc-muted">有引用未能匹配到本次运行的原始记录。</p>}
             {claim.reads.map((read, j) => (
               <div className="rc-receipt" key={j}>
                 <code>{read.path} · L{read.start}–{read.end}</code>
-                <small>读取事件 #{read.seq} · {read.kind === "test_file" ? "测试文件" : "源码"}</small>
+                <small>读取事件 #{read.seq} · {read.kind === "document" ? "资料原文" : read.kind === "test_file" ? "测试文件" : "源码"}</small>
                 <pre>{read.excerpt.split("\n").map((line, n) => (read.start + n) + "  " + line).join("\n")}</pre>
               </div>
             ))}
@@ -64,107 +65,36 @@ function Conclusion({ event, index }: { event: NonNullable<ComparisonSummary["co
   );
 }
 
-function Evidence({ data }: { data: ComparisonSummary }) {
-  return (
-    <section className="rc-section">
-      <h4>工具执行记录</h4>
-      <div className="rc-subhead">实际读取 · {data.reads.size} 个路径</div>
-      {data.reads.size === 0 && <p className="rc-muted">未记录可定位的成功读取。</p>}
-      {Array.from(data.reads, ([path, entries]) => (
-        <details key={path}>
-          <summary>{path} <small>· {entries.length} 次读取</small></summary>
-          {entries.map(entry => (
-            <div className="rc-receipt" key={entry.seq}>
-              <small>读取事件 #{entry.seq}
-                {entry.worker != null && ` · Worker ${entry.worker + 1}`}
-                {entry.round != null && ` · 第 ${entry.round} 轮`}
-                {entry.range && ` · ${entry.range}`}
-                {entry.version && ` · 版本 ${entry.version.slice(0, 8)}`}
-                {entry.truncated && " · 原记录已截断"}
-              </small>
-              <pre>{entry.output || "（无输出）"}</pre>
-            </div>
-          ))}
-        </details>
+function ReadFiles({ data, kind }: { data: ComparisonSummary; kind?: FileRead["kind"] }) {
+  const files = Array.from(data.reads).flatMap(([path, entries]) => {
+    const matching = entries.filter(entry => entry.kind === kind);
+    return matching.length ? [{ path, entries: matching }] : [];
+  });
+  if (!files.length) return <span className="rc-muted">无读取记录</span>;
+  return files.map(({path, entries}) => (
+    <details key={path}>
+      <summary title={path}>{path.split("/").at(-1)} <small>{entries.length} 次</small></summary>
+      <code>{path}</code>
+      {entries.map(entry => (
+        <div className="rc-receipt" key={entry.seq}>
+          <small>读取事件 #{entry.seq}
+            {entry.worker != null && ` · Worker ${entry.worker + 1}`}
+            {entry.round != null && ` · 第 ${entry.round} 轮`}
+            {entry.range && ` · ${entry.range}`}{entry.version && ` · 版本 ${entry.version.slice(0, 8)}`}
+            {entry.truncated && " · 原记录已截断"}
+          </small>
+          <pre>{entry.output || "（无输出）"}</pre>
+        </div>
       ))}
-      <div className="rc-subhead">测试执行 · {data.tests.length} 次回执</div>
-      {data.tests.length === 0 && <p className="rc-muted">未记录测试执行回执。</p>}
-      {data.tests.map(test => (
-        <details key={test.seq}>
-          <summary>{test.node_id} <strong data-result={test.status}>{resultLabels[test.status]}</strong></summary>
-          <TestReceipt test={test} />
-        </details>
-      ))}
-    </section>
-  );
+    </details>
+  ));
 }
 
-function RunColumn({ label, row, data, notice, retry }: {
-  label: string;
-  row: RunSummaryRow;
-  data?: ComparisonSummary | null;
-  notice?: string;
-  retry?: () => void;
-}) {
-  const status = data?.status ?? row.status;
-  const missing = status === "failed" ? "运行失败，未产生最终结论。" :
-    status === "waiting" || status === "running" ? "尚无最终结论。" : "记录中缺少最终结论。";
-  const conclusion = data?.conclusion;
-  return (
-    <article className="rc-column" aria-label={label}>
-      <header className="rc-column-head">
-        <span>{label}</span>
-        <h3>{modeName(data?.mode ?? row.mode)} <small data-status={status}>{statuses[status] ?? "状态未知"}</small></h3>
-        <code>{row.run_id}</code>
-      </header>
-      {notice || !data?.hasEvents ? (
-        <div className="rc-notice" role="status">
-          {notice ?? (data === null ? privateNotice : "尚未收到这次运行的公开事件。")}
-          {retry && <button type="button" onClick={retry}>重新读取</button>}
-        </div>
-      ) : (
-        <>
-          <dl className="rc-metrics">
-            <div><dt>活动时长</dt><dd>{data.duration == null ? "未知" : formatDuration(data.duration / 1000)}</dd></div>
-            <div><dt>Token 总用量</dt><dd>{data.tokens == null ? "未知" : number.format(data.tokens)}</dd></div>
-          </dl>
-          <section className="rc-section">
-            <h4>起始任务</h4>
-            <p>{data.task || "任务未记录"}</p>
-            {data.initialConclusion && (
-              <details>
-                <summary>查看起始任务的结论 · 事件 #{data.initialConclusion.seq}</summary>
-                <Conclusion event={data.initialConclusion} index={data.index} />
-              </details>
-            )}
-            {data.followUps.length > 0 && (
-              <details>
-                <summary>追加指令 · {data.followUps.length} 条</summary>
-                <ol className="rc-prompts">
-                  {data.followUps.map(item => <li key={item.seq}><small>事件 #{item.seq}</small><p>{item.text || "指令正文未记录"}</p></li>)}
-                </ol>
-              </details>
-            )}
-          </section>
-          <section className="rc-section">
-            <h4>最终结论 {conclusion && <small>事件 #{conclusion.seq}</small>}</h4>
-            {conclusion ? <Conclusion event={conclusion} index={data.index} /> : <p className="rc-muted">{missing}</p>}
-            {data.failure && <p className="rc-failure">{data.failure}</p>}
-          </section>
-          <section className="rc-section">
-            <h4>工作目录与选材</h4>
-            <code>{data.workspace || "工作目录未记录"}</code>
-            {data.files.length ? (
-              <details><summary>选中的文件 · {data.files.length} 个</summary>
-                <ul>{data.files.map(file => <li key={file}><code>{file}</code></li>)}</ul>
-              </details>
-            ) : <p className="rc-muted">无文件选择记录。</p>}
-          </section>
-          <Evidence data={data} />
-        </>
-      )}
-    </article>
-  );
+function Answer({ data, initial = false }: {data: ComparisonSummary; initial?: boolean}) {
+  const event = initial && data.followUps.length ? data.initialConclusion : data.conclusion;
+  if (event) return <Conclusion event={event} index={data.index}/>;
+  const pending = data.status === "running" || data.status === "waiting";
+  return <p className="rc-muted">{data.failure || (pending ? "尚无作答记录" : "未记录作答")}</p>;
 }
 
 function sameList(a: string[], b: string[]) {
@@ -183,28 +113,78 @@ function Pair({ current, events, authenticated, demo, right }: Omit<RunCompariso
   const leftData = useMemo(() => summarizeComparison(current, events, authenticated), [current, events, authenticated]);
   const rightData = useMemo(() => response && "events" in response ? summarizeComparison(right, response.events, authenticated) : undefined,
     [right, response, authenticated]);
+  const sides = [
+    { label: "当前运行", run: current, data: leftData },
+    { label: "对照运行", run: right, data: rightData },
+  ];
+  const bothLoaded = leftData?.hasEvents && rightData?.hasEvents;
+  const commonTask = bothLoaded && taskMatch(leftData, rightData) === "起始任务相同" ? leftData.task : null;
   const differences: string[] = [];
-  if (leftData?.hasEvents && rightData?.hasEvents) {
+  if (bothLoaded) {
     if (leftData.workspace && rightData.workspace && leftData.workspace !== rightData.workspace) differences.push("工作目录不同");
     if (leftData.hasStart && rightData.hasStart && !sameList(leftData.files, rightData.files)) differences.push("选材记录不同");
-    if (!sameList(leftData.followUps.map(f => f.text), rightData.followUps.map(f => f.text))) differences.push("追加指令不同");
+    if (!sameList(leftData.followUps.map(f => f.text), rightData.followUps.map(f => f.text))) {
+      const recipients = sides.filter(side => side.data?.followUps.length);
+      const only = recipients.length === 1 ? recipients[0] : undefined;
+      differences.push(only
+        ? `只有「${current.mode === right.mode ? only.label : modeName(only.run.mode)}」收到追加指令`
+        : "两次运行收到的追加指令不同");
+    }
   }
+  const hasFollowUps = sides.some(s => s.data?.followUps.length);
+  const otherReads = sides.some(s => s.data && Array.from(s.data.reads.values()).some(entries => entries.some(e => !e.kind)));
   const error = response && "error" in response ? response.error : undefined;
-  const notice = locked ? privateNotice : error ?? (response ? undefined : "正在读取对照记录…");
-  return (
-    <>
-      <p className="rc-conditions">
-        {taskMatch(leftData ?? current, rightData ?? right)}{differences.length > 0 && " · " + differences.join(" · ")}
-      </p>
-      <div className="rc-pair">
-        <RunColumn label="当前运行" row={current} data={leftData} />
-        <RunColumn label="对照运行" row={right} data={rightData} notice={notice} retry={error && error !== privateNotice ? () => {
-          setResponse(null);
-          setAttempt(value => value + 1);
-        } : undefined} />
-      </div>
-    </>
-  );
+  const rightNotice = locked ? privateNotice : error ?? (response ? undefined : "正在读取对照记录…");
+
+  function dimension(label: string, content: (data: ComparisonSummary) => ReactNode) {
+    return <tr><th scope="row">{label}</th>{sides.map(({run, data}) =>
+      <td key={run.run_id}>{data?.hasEvents ? content(data) : <span className="rc-muted">—</span>}</td>)}</tr>;
+  }
+
+  return <>
+    {commonTask && <section className="rc-task"><h3>共同任务</h3><p>{commonTask}</p></section>}
+    {differences.length > 0 && <p className="rc-conditions">{differences.join(" · ")}</p>}
+    <table className="rc-matrix" aria-label="运行逐项对照">
+      <thead><tr><th scope="col">对照项目</th>{sides.map(({label, run, data}, i) => {
+        const status = data?.status ?? run.status;
+        const notice = (i === 1 && rightNotice) || (!data?.hasEvents && (data === null ? privateNotice : "尚未收到公开事件。"));
+        return <th scope="col" key={run.run_id}>
+          <small>{label}</small><div>{modeName(data?.mode ?? run.mode)} <small data-status={status}>{statuses[status] ?? "状态未知"}</small></div>
+          {notice && <p className="rc-notice" role="status">{notice}
+            {i === 1 && error && error !== privateNotice && <button type="button" onClick={() => {
+              setResponse(null); setAttempt(value => value + 1);
+            }}>重新读取</button>}
+          </p>}
+        </th>;
+      })}</tr></thead>
+      <tbody>
+        {!commonTask && dimension("起始任务", data => data.task || "任务未记录")}
+        {dimension("首次结论", data => <Answer data={data} initial/>)}
+        {dimension("已读源码", data => <ReadFiles data={data} kind="source"/>)}
+        {dimension("已读测试", data => <ReadFiles data={data} kind="test_file"/>)}
+        {otherReads && dimension("未分类的读取", data => <ReadFiles data={data}/>)}
+        {dimension("追加指令", data => data.followUps.length ? <ol>
+          {data.followUps.map(item => <li key={item.seq}>{item.text || "指令正文未记录"} <small>#{item.seq}</small></li>)}
+        </ol> : <span className="rc-muted">无追加指令</span>)}
+        {dimension("实际执行测试", data => data.tests.length ? data.tests.map(test =>
+          <details key={test.seq}><summary>{test.node_id.split("::").at(-1)} <strong data-result={test.status}>{resultLabels[test.status]}</strong>
+            {data.followUps.some(f => f.seq < test.seq) && <small> · 追问后</small>}
+          </summary><code>{test.node_id}</code><TestReceipt test={test}/></details>
+        ) : <span className="rc-muted">无测试执行回执</span>)}
+        {hasFollowUps && dimension("追问后的结论", data => data.followUps.length
+          ? <Answer data={data}/> : <span className="rc-muted">无追问</span>)}
+        {dimension("耗时与用量", data => <div className="rc-metrics">
+          <span>活动时长 <b>{data.duration == null ? "未知" : formatDuration(data.duration / 1000)}</b></span>
+          <span>Token 总用量 <b>{data.tokens == null ? "未知" : number.format(data.tokens)}</b></span>
+        </div>)}
+        {dimension("运行详情", data => <details><summary>工作目录与选材</summary>
+          <code>{data.workspace || "工作目录未记录"}</code>
+          {data.files.length ? <ul>{data.files.map(path => <li key={path}>{path}</li>)}</ul> : <p>无文件选择记录</p>}
+        </details>)}
+        <tr><th scope="row">运行 ID</th>{sides.map(({run}) => <td key={run.run_id}><code>{run.run_id}</code></td>)}</tr>
+      </tbody>
+    </table>
+  </>;
 }
 
 function ComparisonPicker(props: RunComparisonProps) {
@@ -221,7 +201,8 @@ function ComparisonPicker(props: RunComparisonProps) {
             <select name="comparison-run" value={right.run_id} onChange={e => setChoice(e.target.value)} onKeyDown={e => e.stopPropagation()}>
               {options.map(r => (
                 <option key={r.run_id} value={r.run_id}>
-                  {modeName(r.mode)} · {r.has_workspace_files && !authenticated ? "需登录" : r.task || "任务未记录"} · {r.run_id}
+                  {modeName(r.mode)} · {r.has_workspace_files && !authenticated ? "需登录" :
+                    taskMatch(current, r) === "起始任务相同" ? "同题" : r.task || "任务未记录"} · {r.run_id}
                 </option>
               ))}
             </select>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { dayLabel, filterRuns, groupByDay } from "../groupRuns";
+import { modeName } from "../runModes";
 import type { RunSummaryRow } from "../types";
 
 interface Props {
@@ -128,7 +129,7 @@ export function RunList({
                 dotClass[run.status] ?? "bg-dim/50"
               }`}
             />
-            <span className="tracking-wide">{run.mode}</span>
+            <span className="tracking-wide">{modeName(run.mode)}</span>
             <span className="text-dim/50">·</span>
             <span className="tnum">{run.events} 事件</span>
           </div>
@@ -184,12 +185,7 @@ export function RunList({
           )
         ) : runs.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
-            <div className="text-[12.5px] text-text/70">还没有 run</div>
-            <div className="text-[11px] leading-relaxed text-dim/70">
-              在下面的输入框发起第一个任务，
-              <br />
-              跑起来后这里会出现记录
-            </div>
+            <div className="text-[12.5px] text-text/70">暂无对话记录</div>
           </div>
         ) : (
           groups.map((group) => {

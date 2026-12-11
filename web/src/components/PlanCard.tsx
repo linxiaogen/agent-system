@@ -27,8 +27,8 @@ export function PlanCard({ kind, round, items }: Props) {
         <span className="text-accent">{kind === "team" ? "◈" : "⤴"}</span>
         <span className="text-[12px] text-text">
           {kind === "team"
-            ? `派活 · 第 ${round} 轮 · ${items.length} 个 worker`
-            : `拆成 ${items.length} 路并发`}
+            ? `第 ${round} 轮调研分工 · ${items.length} 位成员`
+            : `材料评审 · ${items.length} 个角度`}
         </span>
         {collapsible && (
           <button

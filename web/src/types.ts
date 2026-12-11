@@ -84,6 +84,16 @@ export interface TestProof {
   status: "passed" | "failed" | "skipped" | "not_collected" | "error";
 }
 
+export interface UploadedFile { id: string; name: string; mime: string }
+export interface ChatMaterials extends Base {
+  type: "chat.materials";
+  data: {
+    files: UploadedFile[];
+    sources: (Omit<ReadProof, "kind"> & { kind: "document" })[];
+    notes: { text: string; source_run: string | null }[];
+  };
+}
+
 export interface ArtifactCreated extends Base {
   type: "artifact.created";
   data: { path: string; kind: string; diff: string };
@@ -270,6 +280,7 @@ export interface LlmEvent extends Base {
  */
 export type RunEvent =
   | RunStarted
+  | ChatMaterials
   | MsgDelta
   | MsgCompleted
   | ToolCall
@@ -307,6 +318,7 @@ export type RunMode = "run" | "fanout" | "team";
 export interface RunSummaryRow {
   run_id: string;
   has_workspace_files?: boolean;
+  studio_session?: boolean;
   mode: string;
   task: string | null;
   model: string | null;

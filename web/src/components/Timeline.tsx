@@ -7,13 +7,12 @@ import { DiffView } from "./DiffView";
 import { Markdown } from "./Markdown";
 import { PlanCard } from "./PlanCard";
 import { ToolCard } from "./ToolCard";
-import { lastExecution, resolveClaim, resultLabels } from "../evidence";
+import { CitedAnswer } from "./CitedAnswer";
 import type { Claim, EvidenceIndex } from "../evidence";
 
 interface Props {
   evidence?: EvidenceIndex;
   onEvidence?: (claim: Claim) => void;
-  onJump?: (seq: number) => void;
   blocks: Block[];
   canAct: boolean;
   /** run 停在审批 / 反问上 */
@@ -112,7 +111,7 @@ export function Timeline({
   onDecide,
   onAnswer,
   onRetry,
-  evidence, onEvidence, onJump,
+  evidence, onEvidence,
 }: Props) {
   if (blocks.length === 0) {
     // 选了 run 但还没有事件：刚发起的那几秒（模型首字要等），
@@ -149,8 +148,8 @@ export function Timeline({
       {finished && !hasContent && <EmptyLogHint />}
       <div className="space-y-2.5">
         {visible.map((block) => (
-          <div key={block.id} className="block-enter" tabIndex={["artifact","tool"].includes(block.kind) ? -1 : undefined}
-            id={block.kind === "artifact" ? "proof-event-"+block.id : block.kind==="tool" && block.result?.seq ? "proof-event-"+block.result.seq : undefined}>
+          <div key={block.id} className="block-enter" tabIndex={["materials","artifact","tool"].includes(block.kind) ? -1 : undefined}
+            id={block.kind === "materials" || block.kind === "artifact" ? "proof-event-"+block.id : block.kind==="tool" && block.result?.seq ? "proof-event-"+block.result.seq : undefined}>
             {renderBlock(block)}
           </div>
         ))}
@@ -159,30 +158,21 @@ export function Timeline({
   );
 
   function answer(block: {text: string; id: number}) {
-    if (!evidence?.files.length) return <Markdown text={block.text}/>;
-    const lines = /【(?:读取|用例):/.test(block.text) ? block.text.split("\n").filter(line => line.trim()) : [block.text];
-    return lines.map((line,i)=>{
-              const claim=resolveClaim(line,block.id,evidence);
-              return <div key={i} className="work-claim"><Markdown text={claim.text}/>
-                <div><button onClick={()=>onEvidence?.(claim)}>看依据</button>
-                  {[...new Set(claim.reads.map(r => r.kind))].map(kind =>
-                    <small key={kind}>{kind === "source" ? "已读源码" : "已读测试"}</small>)}
-                  {claim.targets.map(target=>{
-                    const result=lastExecution(evidence,target);
-                    const label = result
-                      ? (result.seq > block.id ? "后续实测 · " : "本轮实测 · ") + resultLabels[result.status]
-                      : "本次尚未运行";
-                    const caption = target.split("::").at(-1) + " · " + label;
-                    return result ? <button className="work-test-link" key={target} title={target}
-                      onClick={() => onJump?.(result.seq)}>{caption}</button> : <small key={target} title={target}>{caption}</small>;
-                  })}
-                  {!claim.targets.length && !claim.reads.length && <small>未关联证据</small>}
-                </div></div>;
-    });
+    if (!evidence || (!evidence.files.length && !evidence.reads.length) || !onEvidence) return <Markdown text={block.text}/>;
+    return <CitedAnswer text={block.text} at={block.id} index={evidence} onEvidence={onEvidence} flagMissing={evidence.files.length > 0}/>;
   }
 
   function renderBlock(block: Block) {
     switch (block.kind) {
+      case "materials": {
+        const {files, notes, sources} = block.data;
+        return <details className="chat-receipt">
+          <summary>本轮资料 <small>{[files.length && `附件 ${files.length}`, sources.length && `检索片段 ${sources.length}`, notes.length && `项目记忆 ${notes.length}`].filter(Boolean).join(" · ")}</small></summary>
+          {files.map(file => <p key={file.id}>附件 · {file.name}</p>)}
+          {notes.map((note, i) => <p key={i}>记忆 · {note.text} <small>{note.source_run || "工作区设置"}</small></p>)}
+          {sources.map(source => <details key={source.id}><summary>{source.path} · L{source.start}–{source.end}</summary><pre>{source.excerpt}</pre></details>)}
+        </details>;
+      }
       case "agent":
         return (
           <div className="rounded-lg border border-line border-l-2 border-l-accent/50 bg-panel2/60 px-3.5 py-2.5">

@@ -60,10 +60,8 @@ export default function App() {
   const [expandSignal, setExpandSignal] = useState(0);
   const [query, setQuery] = useState("");
   const [focusSearch, setFocusSearch] = useState(0);
-  // 窄屏（< lg）默认收起抽屉，否则它会盖住时间线
-  const [sidebarOpen, setSidebarOpen] = useState(
-    () => typeof window !== "undefined" && window.innerWidth >= 1024,
-  );
+  // lg:flex keeps the desktop list visible. Only the narrow-screen drawer needs state.
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   // 默认显示工具卡片；关掉就是"只看对话"模式，选择记在本地
   const [showTools, setShowTools] = useState<boolean>(() => {
     try {
@@ -110,6 +108,9 @@ export default function App() {
     setArchived((prev) => prev.filter((id) => id !== runId));
   }, []);
   const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (view !== "时间线" && scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [current?.run_id, view]);
   const stickToBottom = useRef(true);
   /** 刚创建、日志还没落盘的 run：先挂在列表上，等后端列出来再换成真行 */
   const pendingRef = useRef<RunSummaryRow[]>([]);
@@ -140,6 +141,7 @@ export default function App() {
         } else if (
           row.status !== selected.status ||
           row.events !== selected.events ||
+          row.task !== selected.task || row.workspace !== selected.workspace ||
           row.updated_at !== selected.updated_at
         ) {
           setCurrent({ ...selected, ...row });
@@ -211,6 +213,7 @@ export default function App() {
   // 状态以**事件流**为准：列表里的 status 是刷新那一刻的快照，
   // run 刚暂停时它还是 running，审批按钮就会不出现（真踩过）
   const liveStatus = stream.phase ?? current?.status ?? null;
+  const startingChat = !current && Boolean(session?.authenticated);
 
   const canAct = Boolean(session?.authenticated) && liveStatus === "waiting";
 
@@ -274,17 +277,19 @@ export default function App() {
     current?.mode === "run" &&
     (liveStatus === "finished" || liveStatus === "failed");
 
-  const sendMessage = useCallback(async (text: string) => {
+  const sendMessage = useCallback(async (text: string, ids?: string[]) => {
     const runId = currentRef.current?.run_id;
-    if (!runId) return;
+    if (!runId) return false;
     try {
-      await api.send(runId, text);
+      await api.send(runId, text, ids);
       setContinuation({runId, after: stream.events.at(-1)?.seq ?? 0});
       setCurrent((prev) => (prev?.run_id === runId ? { ...prev, status: "running" } : prev));
       setNonce((value) => value + 1);
       setError(null);
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
     }
   }, [stream.events]);
 
@@ -304,7 +309,7 @@ export default function App() {
   );
 
   const create = useCallback(
-    async (body: { task: string; workspace: string | null; mode: RunMode; n: number | null; selected_files?: string[] }) => {
+    async (body: Parameters<typeof api.create>[0]) => {
       try {
         const created = await api.create(body);
         const placeholder: RunSummaryRow = {
@@ -358,8 +363,11 @@ export default function App() {
     const run = currentRef.current;
     if (!run?.task) return;
     const mode: RunMode = run.mode === "fanout" || run.mode === "team" ? run.mode : "run";
-    void create({ task: run.task, workspace: run.workspace, mode, n: null, selected_files:evidence.files });
-  }, [create,evidence.files]);
+    const firstTurnEnd = stream.events.find(e => e.type === "run.continued")?.seq ?? Infinity;
+    const materials = stream.events.find(e => e.type === "chat.materials" && e.seq < firstTurnEnd);
+    const ids = materials?.type === "chat.materials" ? materials.data.files.map(file => file.id) : undefined;
+    void create({ task: run.task, workspace: run.workspace, mode, n: null, selected_files:evidence.files, attachment_ids:ids });
+  }, [create,evidence.files,stream.events]);
 
   const artifacts = useMemo(
     () => timeline.blocks.filter((block): block is Artifact => block.kind === "artifact"),
@@ -389,15 +397,15 @@ export default function App() {
     };
     element.addEventListener("scroll", onScroll, { passive: true });
     return () => element.removeEventListener("scroll", onScroll);
-  }, []);
+  }, [startingChat]);
 
   useEffect(() => {
     const element = scrollRef.current;
-    if (element && stickToBottom.current) {
+    if (element && view === "时间线" && stickToBottom.current) {
       element.scrollTop = element.scrollHeight;
       setAtBottom(true);
     }
-  }, [timeline.blocks]);
+  }, [timeline.blocks, view]);
 
   const badge = !session
     ? "…"
@@ -441,7 +449,7 @@ export default function App() {
 
         <button
           type="button"
-          title="新对话（回到发起新任务）"
+          aria-label="新对话" title="新对话（回到发起新任务）"
           onClick={() => openDraft()}
           className="shrink-0 whitespace-nowrap rounded-md border border-line px-2 py-0.5 text-[11.5px] text-dim transition-colors hover:border-dim/40 hover:text-text"
         >
@@ -468,6 +476,7 @@ export default function App() {
               onLogin={async (password) => {
                 await api.login(password);
                 setSession(await api.session());
+                void refreshRuns();
               }}
             />
           ) : null}
@@ -516,8 +525,9 @@ export default function App() {
               <div className="sweeper h-full w-1/3 bg-gradient-to-r from-transparent via-accent to-transparent" />
             </div>
           )}
-          <StatusBar
+          {!startingChat && <StatusBar
             run={current}
+            showRunId={view !== "团队协作"}
             status={liveStatus}
             budget={timeline.budget}
             connected={stream.connected}
@@ -536,18 +546,20 @@ export default function App() {
               if (current) setSection({runId: current.run_id, view:"时间线"});
               setArtifactsOverride(view === "时间线" ? !artifactsVisible : true);
             }}
-          />
+          />}
           {current && !requiresLogin && <nav className="work-nav" aria-label="运行视图">
             {(["时间线", ...(current.mode === "team" ? ["团队协作" as const] : []), "上下文", "运行对照"] as const).map(name =>
               <button type="button" key={name} aria-pressed={view === name}
                 onClick={() => setSection({runId: current.run_id, view: name})}>{name}</button>)}
           </nav>}
 
-          <div className="flex min-h-0 flex-1">
+          <div className="run-workspace">
+          {!startingChat && <div className="relative flex min-h-0 min-w-0">
             <div ref={scrollRef} className="scroll-fade min-w-0 flex-1 overflow-y-auto">
               {current && !requiresLogin && view !== "时间线" ? (
                 <div className="work-inspection" key={current.run_id + view}>
-                  {view === "团队协作" && <TeamInvestigation events={events}/>}
+                  {view === "团队协作" && <TeamInvestigation events={events} task={current.task}
+                    index={evidence} onEvidence={claim => setShownClaim({run: current.run_id, claim})}/>}
                   {view === "上下文" && <ContextInspector runId={current.run_id} events={events}
                     authenticated={Boolean(session?.authenticated)} demo={demo}/>}
                   {view === "运行对照" && <>
@@ -569,13 +581,13 @@ export default function App() {
                     {evidence.files.length > 0 && (
                       <div className="work-chips">
                         {evidence.files.map(path => {
-                          const read = evidence.reads.filter(r => r.path === path).at(-1);
+                          const read = evidence.reads.filter(r => r.kind !== "document" && r.path === path).at(-1);
                           const label = read?.kind === "source" ? "已读源码" : read ? "已读测试" : "已选择";
                           const change = artifacts.filter(item => item.path === path).at(-1);
                           return (
                             <span key={path} className="work-material"><button disabled={!read} onClick={() => read && setShownClaim({
                               run: current.run_id,
-                              claim: {text: path, reads: [read], targets: [], invalid: false},
+                              claim: {at: read.seq, text: path, reads: [read], targets: [], unmatched: []},
                             })}>
                               {path} · {label}
                             </button>{change && <button onClick={() => jumpToEvent(change.id)}>已修改 · 查看差异</button>}</span>
@@ -589,7 +601,6 @@ export default function App() {
               {requiresLogin ? (
                 <p className="px-5 py-4 text-sm text-dim">登录后可查看这次运行的工作区文件和结论依据。</p>
               ) : <Timeline
-                onJump={jumpToEvent}
                 evidence={evidence} onEvidence={claim=>current && setShownClaim({run:current.run_id,claim})}
                 blocks={timeline.blocks}
                 canAct={canAct}
@@ -611,47 +622,52 @@ export default function App() {
 
             {shownClaim && current?.run_id===shownClaim.run && <EvidencePanel claim={shownClaim.claim} index={evidence}
               close={()=>setShownClaim(null)} jump={jumpToEvent}/>}
-            {view === "时间线" && artifactsVisible && (
-              // 窄屏不挤占时间线：产物仍然内联在时间线里
-              <div className="hidden xl:flex">
-                <ArtifactsPane artifacts={artifacts} onClose={() => setArtifactsOverride(false)} />
-              </div>
+            {/* 长任务滚上去看历史后，给一条回到底部的捷径（结论在最后） */}
+            {view === "时间线" && !atBottom && timeline.blocks.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const element = scrollRef.current;
+                  if (!element) return;
+                  stickToBottom.current = true;
+                  element.scrollTop = element.scrollHeight;
+                  setAtBottom(true);
+                }}
+                className="absolute bottom-3 right-6 z-10 rounded-full border border-line bg-panel/95 px-3 py-1.5 text-[11.5px] text-dim shadow-lg backdrop-blur transition-colors hover:text-text"
+              >
+                ↓ 跳到结尾
+              </button>
             )}
-          </div>
+          </div>}
 
           {canContinue && current ? (
             <ContinueBox
+              key={current.run_id}
               runId={current.run_id}
+              workspace={current.studio_session ? undefined : current.workspace ?? ""}
               onSend={sendMessage}
-              onExit={() => openDraft()}
+              collapsible={view !== "时间线"}
             />
           ) : (
-            <Composer
-              key={composerFocus} draft={draft}
-              disabled={!session?.authenticated}
-              writeEnabled={Boolean(session?.write_enabled)}
-              demo={demo}
-              focusToken={composerFocus}
-              onCreate={create}
-            />
+            <div className={startingChat ? "chat-start" : session?.authenticated ? "chat-dock" : undefined}
+              hidden={!startingChat && (view === "团队协作" || Boolean(session?.authenticated)) && (liveStatus === "finished" || liveStatus === "failed")}>
+              {startingChat && <h1>想一起解决什么问题？</h1>}
+              <Composer
+                key={composerFocus} draft={draft}
+                disabled={!session?.authenticated}
+                writeEnabled={Boolean(session?.write_enabled)}
+                demo={demo}
+                focusToken={composerFocus}
+                onCreate={create}
+              />
+            </div>
           )}
-
-          {/* 长任务滚上去看历史后，给一条回到底部的捷径（结论在最后） */}
-          {view === "时间线" && !atBottom && timeline.blocks.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                const element = scrollRef.current;
-                if (!element) return;
-                stickToBottom.current = true;
-                element.scrollTop = element.scrollHeight;
-                setAtBottom(true);
-              }}
-              className="absolute bottom-[88px] right-6 z-10 rounded-full border border-line bg-panel/95 px-3 py-1.5 text-[11.5px] text-dim shadow-lg backdrop-blur transition-colors hover:text-text"
-            >
-              ↓ 跳到结尾
-            </button>
+          {!startingChat && view === "时间线" && artifactsVisible && (
+            <div className="run-artifacts hidden xl:flex">
+              <ArtifactsPane artifacts={artifacts} onClose={() => setArtifactsOverride(false)} />
+            </div>
           )}
+          </div>
         </main>
       </div>
     </div>

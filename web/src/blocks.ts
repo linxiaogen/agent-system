@@ -11,7 +11,7 @@
  * - ``approval.requested`` / ``approval.resolved`` 按 ``request_id`` 配对
  */
 
-import type { RunEvent, ToolCallBrief } from "./types";
+import type { ChatMaterials, RunEvent, ToolCallBrief } from "./types";
 
 export type Tone = "ok" | "warn" | "err" | "info";
 
@@ -25,6 +25,7 @@ export interface ToolResultData {
 export type Block =
   | { kind: "agent"; id: number; text: string; streaming: boolean }
   | { kind: "user"; id: number; text: string }
+  | { kind: "materials"; id: number; data: ChatMaterials["data"] }
   | {
       kind: "tool";
       id: number;
@@ -143,6 +144,9 @@ export function buildTimeline(events: RunEvent[]): Timeline {
     const id = event.seq;
 
     switch (event.type) {
+      case "chat.materials":
+        blocks.push({kind: "materials", id, data: event.data});
+        break;
       case "run.started":
       case "run.continued": {
         beginTurn(event.ts);

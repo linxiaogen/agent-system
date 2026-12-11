@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import type { RefObject } from "react";
 import { request } from "../api";
+import { sendOnEnter } from "./ChatControls";
 
 interface Props {
   value: string;
@@ -8,6 +9,7 @@ interface Props {
   onFile: (file: string) => void;
   workspace: string;
   mentions: boolean;
+  busy: boolean;
   area: RefObject<HTMLTextAreaElement | null>;
   className: string;
 }
@@ -18,6 +20,7 @@ export function TaskField({
   onFile,
   workspace,
   mentions,
+  busy,
   area,
   className,
 }: Props) {
@@ -76,10 +79,11 @@ export function TaskField({
     <div className="work-task-field">
       <textarea
         ref={area}
-        rows={2}
+        rows={1}
         value={value}
         className={className}
         name="task"
+        readOnly={busy}
         autoComplete="off"
         aria-label="任务"
         aria-controls={query === null ? undefined : listId}
@@ -88,8 +92,8 @@ export function TaskField({
         }
         placeholder={
           mentions
-            ? "描述任务，输入 @ 可引用工作区文件"
-            : "描述要交给 Agent 的任务"
+            ? "输入消息，或用 @ 引用工作区文件…"
+            : "说说你想完成的任务…"
         }
         onBlur={() => setRange(null)}
         onClick={() => setRange(null)}
@@ -108,7 +112,9 @@ export function TaskField({
           );
         }}
         onKeyDown={(event) => {
-          if (query === null || event.nativeEvent.isComposing) return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (query === null) { sendOnEnter(event); return; }
+          if (event.key === "Enter" && event.shiftKey) { setRange(null); return; }
           if (event.key === "Escape") {
             event.stopPropagation();
             setRange(null);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evidenceIndex, lastExecution, resolveClaim } from "./evidence";
+import { evidenceIndex, executionForClaim, resolveClaim } from "./evidence";
 import type { ReadProof, RunEvent, TestProof } from "./types";
 
 const source = "server/studio/dispatch.py";
@@ -31,6 +31,17 @@ const snapshot: ReadProof = {
   excerpt: 'deny\nreturn END\nreturn "worker"',
   version: "abc",
 };
+
+it("按事件、行号和会话核对知识库原文", () => {
+  const hit = { ...snapshot, kind: "document" as const, path: "规则.md" };
+  const event: RunEvent = {...common, seq: 3, type:"chat.materials", data:{files:[], notes:[], sources:[hit]}};
+  const idx = evidenceIndex([start, event]);
+  expect(idx.files).not.toContain("规则.md");
+  expect(resolveClaim("结论【读取:123456abcdef:60-60】", 4, idx).reads[0]).toMatchObject({kind:"document",excerpt:"return END",seq:3});
+  expect(resolveClaim("结论【读取:123456abcdef:60-60】", 2, idx).unmatched).toHaveLength(1);
+  expect(resolveClaim("结论【读取:123456abcdef:60-63】", 4, idx).unmatched).toHaveLength(1);
+  expect(evidenceIndex([start, {...event, run_id:"other"}]).reads).toHaveLength(0);
+});
 function result(
   seq: number,
   name: string,
@@ -95,7 +106,7 @@ describe("结论引用", () => {
     const cited = "拒绝后结束。【读取:123456abcdef:60-60】";
     expect(resolveClaim(cited, 8, index)).toMatchObject({
       text: "拒绝后结束。",
-      invalid: false,
+      unmatched: [],
       reads: [{ path: source, start: 60, end: 60, excerpt: "return END" }],
     });
     for (const [line, seq] of [
@@ -104,7 +115,7 @@ describe("结论引用", () => {
       [cited.replace("123456", "999999"), 8],
     ] as const) {
       expect(resolveClaim(line, seq, index)).toMatchObject({
-        invalid: true,
+        unmatched: ["读取 " + line.split("【读取:")[1]!.slice(0, -1)],
         reads: [],
       });
     }
@@ -116,8 +127,8 @@ describe("结论引用", () => {
     expect(
       resolveClaim("已结束【用例:" + deny + "】", 4, index).targets,
     ).toEqual([deny]);
-    expect(lastExecution(index, deny)).toBeUndefined();
-    expect(lastExecution(index, approve)?.status).toBe("passed");
+    expect(executionForClaim(index, deny, 6)).toBeUndefined();
+    expect(executionForClaim(index, approve, 6)?.status).toBe("passed");
   });
 
   it.each(["failed", "skipped", "not_collected", "error", "passed"] as const)(
@@ -128,7 +139,9 @@ describe("结论引用", () => {
         execution(6, deny, "passed"),
         execution(9, deny, status),
       ]);
-      expect(lastExecution(index, deny)).toMatchObject({
+      expect(executionForClaim(index, deny, 7)?.seq).toBe(6);
+      expect(executionForClaim(index, deny, 2)?.seq).toBe(6);
+      expect(executionForClaim(index, deny, 10)).toMatchObject({
         status,
         seq: 9,
         output: "output",
