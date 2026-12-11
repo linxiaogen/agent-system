@@ -54,6 +54,7 @@ export interface Recording {
   usage: {input_tokens: number; output_tokens: number};
   error?: string;
   question?: string;
+  dispatch?: {worker: string; task: string; file: string; status: "pending" | "approved" | "denied"};
   rule_docs?: Record<string, string>;
   project_memory?: {project: string; notes: MemoryNote[]};
   context_comparison?: {

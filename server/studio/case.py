@@ -51,7 +51,7 @@ def verify(source: str) -> list[dict]:
     return json.loads(process.stdout)
 
 
-def case_tools(workspace: Path, handbook: Handbook | None = None, bus=None):
+def case_tools(workspace: Path, handbook: Handbook | None = None, bus=None, *, dispatch: bool = False):
     @tool
     def verify_game() -> str:
         """运行独立行为验收，返回各用例期望值与实测值。"""
@@ -59,6 +59,8 @@ def case_tools(workspace: Path, handbook: Handbook | None = None, bus=None):
         status = "PASS" if all(c["ok"] for c in checks) else "ERROR: 用例失败"
         return status + "\n" + json.dumps(checks, ensure_ascii=False)
 
+    if dispatch:
+        return [*build_fs_tools(str(workspace), editable_file="game.js"), verify_game]
     files = [t for t in build_fs_tools(str(workspace)) if t.name in {"read_file", "edit_file"}]
     tools = [*files, verify_game, recall_tool_result, *build_ask_tools()]
     if handbook is not None:

@@ -132,6 +132,22 @@ def _elapsed_ms(start: float) -> float:
     return round((time.perf_counter() - start) * 1000, 1)
 
 
+async def run_worker(graph, inputs: dict, logger, index: int) -> dict:
+    """独立运行 worker 子图，并把工具事件归到这名 worker。"""
+    relay = Translator(logger, worker_index=index)
+    result = {}
+    async for mode, chunk in graph.astream(
+        inputs,
+        config={"recursion_limit": inputs["budget"]["max_steps"] * 2 + 4},
+        stream_mode=["updates", "values"],
+    ):
+        if mode == "values":
+            result = chunk or {}
+        else:
+            relay.feed(mode, chunk)
+    return result
+
+
 # --------------------------------------------------------------------------- #
 # 图
 # --------------------------------------------------------------------------- #
@@ -192,20 +208,7 @@ def build_team_agent(
             },
             "approvals": [],
         }
-        # 用 astream 而不是 ainvoke：子图里的工具调用要能被看到（哪个 worker 读了
-        # 哪些文件）。Translator 带 worker_index 时只发 worker.tool.*，
-        # 不会污染主图的对话流。
-        relay = Translator(logger, worker_index=payload["index"])
-        result: dict = {}
-        async for mode, chunk in worker_graph.astream(
-            inputs,
-            config={"recursion_limit": max_worker_steps * 2 + 4},
-            stream_mode=["updates", "values"],
-        ):
-            if mode == "values":
-                result = chunk or {}
-            else:
-                relay.feed(mode, chunk)
+        result = await run_worker(worker_graph, inputs, logger, payload["index"])
 
         messages = result.get("messages") or []
         text = str(messages[-1].content) if messages else ""

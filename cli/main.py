@@ -16,9 +16,11 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 import typer
+from filelock import FileLock, Timeout
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage
 from langgraph.types import Command
@@ -119,7 +121,14 @@ def _existing_event_count(run_id: str) -> int:
         return sum(1 for _ in fh)
 
 
-def _graph_for(workspace, run_id, model, saver, bus):
+def _graph_for(workspace, run_id, model, saver, bus, *, dispatch=False):
+    if dispatch:
+        from server.studio.dispatch import build_dispatch
+        from server.studio.recording import last_capture
+        if workspace.resolve() != case.workspace_for(run_id):
+            raise ValueError("派单只能在本次打砖块副本中执行。")
+        capture = case.Capture(workspace, bus, *last_capture(LOG_DIR / f"{run_id}.jsonl"))
+        return build_dispatch(model, workspace, saver, bus, capture)
     if workspace.resolve() == case.workspace_for(run_id):
         from server.studio.recording import last_capture, run_handbook
         from server.studio.rules import HANDBOOK, Handbook
@@ -268,6 +277,7 @@ async def _run(
     db_path: str | Path | None = None,
     run_id: str | None = None,
     project: str = memory.DEFAULT_PROJECT,
+    dispatch: bool = False,
 ) -> dict:
     # Web 会先定 run_id 再起子进程，好让前端立刻知道去 tail 哪个文件
     run_id = run_id or new_run_id()
@@ -281,6 +291,8 @@ async def _run(
     inputs = initial_state(
         workspace=str(workspace), max_steps=max_steps, max_tokens=max_tokens, task=task
     )
+    if dispatch:
+        inputs["breakout_dispatch"] = True
 
     console.print(f"[dim]run_id={run_id}  workspace={workspace}[/dim]\n")
     console.print(Panel(task, title="任务", border_style="blue"))
@@ -291,6 +303,7 @@ async def _run(
         model=getattr(model, "model_name", "?"),
         max_steps=max_steps,
         max_tokens=max_tokens,
+        **({"mode": "team", "breakout_dispatch": True} if dispatch else {}),
     )
 
     try:
@@ -300,7 +313,7 @@ async def _run(
             if notes:
                 inputs["messages"].insert(0, memory.message(project, notes))
         async with open_checkpointer(db_path or DEFAULT_DB) as saver:
-            graph = _graph_for(workspace, run_id, model, saver, bus)
+            graph = _graph_for(workspace, run_id, model, saver, bus, dispatch=dispatch)
             await _drive(graph, inputs, config, translator, bus)
             pending = _pending_request(await graph.aget_state(config))
             # run 模式的结论就是最后那条 AI 消息（已经以 msg.completed 呈现），
@@ -350,9 +363,17 @@ async def _resume(
     translator: Translator | None = None
     pending: dict | None = None
 
+    locks = ExitStack()
     try:
         async with open_checkpointer(db_path or DEFAULT_DB) as saver:
             values = await read_state(saver, run_id, checkpoint_id)
+            dispatch = bool(values and values.get("breakout_dispatch"))
+            if dispatch:
+                # Web 和 CLI 都能恢复同一条派单。锁内读取最新快照，避免同时派出两个 worker。
+                try:
+                    locks.enter_context(FileLock(LOG_DIR / f"{run_id}.dispatch.lock", timeout=0))
+                except Timeout:
+                    raise ValueError("这次派单的决定正在处理。") from None
             workspace = (values or {}).get("workspace")
             if not workspace:
                 console.print(
@@ -370,12 +391,14 @@ async def _resume(
             translator = Translator(bus)
             if checkpoint_id and ws.resolve() == case.workspace_for(run_id):
                 raise ValueError("案例历史版本可在 Studio 中回看。实时修复请从新副本开始。")
-            graph = _graph_for(ws, run_id, model or make_model(), saver, bus)
+            graph = _graph_for(ws, run_id, model or make_model(), saver, bus, dispatch=dispatch)
             config = thread_config(run_id)
             if checkpoint_id:
                 config["configurable"]["checkpoint_id"] = checkpoint_id
             snapshot = await graph.aget_state(config)
             pending = _pending_request(snapshot)
+            if dispatch and pending and decision is not _UNSET and decision not in ({"type": "approve"}, {"type": "deny"}):
+                raise ValueError("请选择批准或拒绝派单。")
 
             if not snapshot.next and pending is None:
                 console.print(
@@ -444,6 +467,7 @@ async def _resume(
                 usage=translator.usage,
             )
     finally:
+        locks.close()
         if sink is not None:
             sink.close()
 
@@ -483,6 +507,8 @@ async def _chat(
     try:
         async with open_checkpointer(db_path or DEFAULT_DB) as saver:
             values = await read_state(saver, run_id)
+            if values and values.get("breakout_dispatch"):
+                raise ValueError("这次派单只处理已审批的任务。请新建副本再派单。")
             workspace = (values or {}).get("workspace")
             if not workspace:
                 console.print(
@@ -792,7 +818,8 @@ def run(
 
 @app.command()
 def studio(run_id: str | None = typer.Option(None, "--run-id"),
-           project: str = typer.Option(memory.DEFAULT_PROJECT, "--project")) -> None:
+           project: str = typer.Option(memory.DEFAULT_PROJECT, "--project"),
+           dispatch: bool = typer.Option(False, "--dispatch", help="派单给修复 worker，等待一次审批")) -> None:
     """在独立副本中录制一次打砖块修复。"""
     from server.obs import is_valid_run_id
     from pydantic import TypeAdapter, ValidationError
@@ -806,7 +833,8 @@ def studio(run_id: str | None = typer.Option(None, "--run-id"),
     _ensure_fresh_run_id(run_id)
     model = make_model()
     workspace = case.prepare(run_id)
-    asyncio.run(_run(case.TASK, workspace, 10, model, run_id=run_id, max_tokens=32000, stream=False, project=project))
+    asyncio.run(_run(case.TASK, workspace, 10, model, run_id=run_id, max_tokens=32000,
+                     stream=False, project=project, dispatch=dispatch))
 
 
 @app.command()

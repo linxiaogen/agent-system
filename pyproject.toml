@@ -13,6 +13,7 @@ dependencies = [
     "rich>=13.7",
     "python-dotenv>=1.0",
     "aiosqlite>=0.20",
+    "filelock>=3.13,<4",
 ]
 
 [project.optional-dependencies]
