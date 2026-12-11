@@ -98,6 +98,24 @@ def test_digest_is_reused_across_turns() -> None:
     assert set(digest["files"]) & set(again["digest"]["files"])
 
 
+def test_recent_turns_are_given_up_when_they_alone_do_not_fit() -> None:
+    """最近几轮本身就超预算时，宁可少留几轮也要让它能继续——硬预算优先。"""
+    messages = [SystemMessage(content="sys"), HumanMessage(content="任务")]
+    for index in range(6):
+        call_id = f"c{index}"
+        messages.append(AIMessage(content="", tool_calls=[
+            {"name": "read_file", "args": {"path": f"f{index}.py"}, "id": call_id}]))
+        messages.append(ToolMessage(content=BIG, tool_call_id=call_id, name="read_file"))
+
+    # 每组约 4.7k token：保留 3 组就装不下，必须退到 2 组
+    selected, report = select_context(messages, 0, 12000, target=4800)
+
+    assert report["fits"] is True
+    assert report["folded"] > 0
+    kept = sum(1 for m in selected if m.type == "tool")
+    assert kept < 3, f"应该让步保留更少的最近轮次，实际留下 {kept} 组"
+
+
 def test_citation_receipts_are_never_folded() -> None:
     """规则检索的结果带着可引用的 query_id，折掉就引用不了了。"""
     receipt = ToolMessage("规则检索 query_id=abc123 修订=r1\n{...}", name="search_rules", tool_call_id="lookup")

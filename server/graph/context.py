@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -25,10 +26,13 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 TRIGGER = 0.95
 #: 压缩后降到这个水位
 COMPACT_TO = 0.40
-#: 最近几轮 AI 消息保持原文，不参与折叠
-KEEP_RECENT_AI = 2
+#: 最近几轮 AI 消息保持原文，不参与折叠。
+#: 不要调太小：一次「读文件 + 读文件 + 跑测试」就把验证结果挤出窗口，
+#: 模型会以为还没验证过，于是反复重跑（实测过：30 步全在重读同一批文件）。
+KEEP_RECENT_AI = 3
 #: 摘记里各列表的上限，防止摘记自己变成大块
 _MAX_FILES, _MAX_COMMANDS, _MAX_FAILURES, _MAX_NOTES = 40, 15, 8, 6
+_MAX_CHECKS = 8
 _DIGEST_LIMIT = 1800
 
 _HISTORY_TOOLS_SOFT = 100
@@ -80,6 +84,8 @@ def _digest_state(digest: dict | None) -> dict:
         "commands": list(state.get("commands") or [])[-_MAX_COMMANDS:],
         "failures": list(state.get("failures") or [])[-_MAX_FAILURES:],
         "notes": list(state.get("notes") or [])[-_MAX_NOTES:],
+        #: 命令的**最近一次**结果。只追加"失败"会让修好的东西在摘记里永远是坏的
+        "checks": [dict(item) for item in (state.get("checks") or [])[-_MAX_CHECKS:]],
     }
 
 
@@ -100,8 +106,29 @@ def _goal_of(messages: list[BaseMessage]) -> str:
     return ""
 
 
+_EXIT = re.compile(r"exit_code:\s*(-?\d+)")
+
+
+def _check_of(message: ToolMessage, label: str) -> dict:
+    """把一次执行结果记成"某目标最近一次的状态"，而不是一条永久失败记录。"""
+    match = _EXIT.search(str(message.content))
+    return {
+        "target": label[:120] or (message.name or "tool"),
+        "ok": not failed(message),
+        "exit": int(match.group(1)) if match else None,
+    }
+
+
 def absorb(state: dict, messages: list[BaseMessage]) -> dict:
     """从一组要被折叠的消息里抽出事实，合并进摘记。"""
+    # 先建 call_id → 命令，再处理结果：ToolMessage 自己不带命令原文
+    labels: dict[str, str] = {}
+    for message in messages:
+        for call in getattr(message, "tool_calls", []) or []:
+            if call.get("name") in {"run_command", "run_test"}:
+                args = call.get("args") or {}
+                labels[str(call.get("id"))] = str(args.get("command") or args.get("node_id") or "")
+
     for message in messages:
         if isinstance(message, HumanMessage) and not state["goal"] and message.name not in {
             "project_memory", "workspace_context", "context_digest"
@@ -117,32 +144,52 @@ def absorb(state: dict, messages: list[BaseMessage]) -> dict:
                 _add(state["edited"], path)
             elif name == "run_command" and isinstance(args.get("command"), str):
                 _add(state["commands"], args["command"].strip()[:120])
-        if isinstance(message, ToolMessage) and failed(message):
-            head = str(message.content).splitlines()[0][:120] if str(message.content) else "失败"
-            _add(state["failures"], f"{message.name or 'tool'}：{head}")
+        if isinstance(message, ToolMessage):
+            label = labels.get(str(message.tool_call_id), "")
+            if label or message.name in {"run_command", "run_test"}:
+                check = _check_of(message, label)
+                # 同一目标只保留最近一次：修好之后，"失败过"必须被覆盖掉
+                state["checks"] = [c for c in state["checks"] if c["target"] != check["target"]]
+                state["checks"].append(check)
+            elif failed(message):
+                head = str(message.content).splitlines()[0][:120] if str(message.content) else "失败"
+                _add(state["failures"], f"{message.name or 'tool'}：{head}")
         if isinstance(message, AIMessage) and isinstance(message.content, str) and message.content.strip() \
                 and not message.tool_calls:
             note = message.content.strip().splitlines()[-1][:140]
             _add(state["notes"], note)
     for key, cap in (("files", _MAX_FILES), ("edited", _MAX_FILES),
-                     ("commands", _MAX_COMMANDS), ("failures", _MAX_FAILURES), ("notes", _MAX_NOTES)):
-        state[key] = state[key][-cap:] if key in {"commands", "failures", "notes"} else state[key][:cap]
+                     ("commands", _MAX_COMMANDS), ("failures", _MAX_FAILURES),
+                     ("notes", _MAX_NOTES), ("checks", _MAX_CHECKS)):
+        state[key] = state[key][-cap:] if key in {"commands", "failures", "notes", "checks"} else state[key][:cap]
     return state
 
 
 def render(state: dict, folded: int) -> str:
     """把摘记渲染成一条消息。内容全是已知事实，不做推断。"""
-    if not folded and not any(state[k] for k in ("goal", "files", "edited", "commands", "failures")):
+    if not folded and not any(state[k] for k in ("goal", "files", "edited", "commands", "checks", "failures")):
         return ""
     parts = [f"【已折叠的历史】这里原本有 {folded} 轮工具调用，已压缩成下面的摘要。"
-             "需要细节时用工具重新读取，不要凭这段文字编造。"]
+             "需要细节时用工具重新读取，不要凭这段文字编造。"
+             "如果问的是**改动之前**的历史内容（例如改之前的原始代码），"
+             "而文件已经被修改过，这些内容可能已经无法还原——直接说明这一点，"
+             "不要反复尝试反编译或翻缓存。"]
     if state["goal"]:
         parts.append("目标：" + state["goal"])
     if state["files"]:
         parts.append(f"读过（{len(state['files'])} 个）：" + "、".join(state["files"]))
     if state["edited"]:
         parts.append("改过：" + "、".join(state["edited"]))
-    if state["commands"]:
+    if state["checks"]:
+        # 每个目标只报**最近一次**结果：修好之后不能还写着"失败"。
+        # 措辞写明"已折叠部分"：更晚的结果还在原文里，别让两处打架。
+        latest = []
+        for check in state["checks"][-4:]:
+            mark = "成功" if check["ok"] else "失败"
+            exit_note = f"，exit {check['exit']}" if check.get("exit") is not None else ""
+            latest.append(f"{check['target']} → {mark}{exit_note}")
+        parts.append("已折叠部分最近执行：" + "；".join(latest))
+    elif state["commands"]:
         parts.append("执行过：" + "；".join(state["commands"]))
     if state["failures"]:
         parts.append("失败过：" + "；".join(state["failures"]))
@@ -274,28 +321,36 @@ def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int, 
             record(index, saved)
 
     # ---- 第三级：整轮折叠成摘记 ----
+    # 先尽量保住最近 3 轮；装不下就退到 2 轮、1 轮。
+    # 硬预算优先于"保留几轮"：能继续聊 > 保留得漂亮。
     folded = 0
     dropped: set[int] = set()
     first_dropped: int | None = None
-    groups = _groups(messages)
-    for start, end in groups:
-        if total <= floor:
+    for keep in (KEEP_RECENT_AI, 2, 1):
+        progressed = False
+        for start, end in _groups(messages):
+            if total <= floor:
+                break
+            if start > last_call - keep:
+                continue
+            room = [i for i in range(start, end) if i not in dropped]
+            if not room:
+                continue
+            # 含可引用凭据的整轮不折：折了就引用不了（rules 的 query_id 只在那一轮里）
+            if any(isinstance(messages[i], ToolMessage) and messages[i].name in _KEEP_TOOLS for i in room):
+                continue
+            absorb(state, [messages[i] for i in room])
+            for i in room:
+                dropped.add(i)
+                total -= costs[i]
+            if first_dropped is None:
+                first_dropped = start
+            folded += 1
+            progressed = True
+        if total <= floor or (total <= budget and folded):
             break
-        if start > last_call - KEEP_RECENT_AI:
+        if not progressed:
             break
-        room = [i for i in range(start, end) if i not in dropped]
-        if not room:
-            continue
-        # 含可引用凭据的整轮不折：折了就引用不了（rules 的 query_id 只在那一轮里）
-        if any(isinstance(messages[i], ToolMessage) and messages[i].name in _KEEP_TOOLS for i in room):
-            continue
-        absorb(state, [messages[i] for i in room])
-        for i in room:
-            dropped.add(i)
-            total -= costs[i]
-        if first_dropped is None:
-            first_dropped = start
-        folded += 1
 
     if dropped:
         text = render(state, folded)
