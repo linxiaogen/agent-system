@@ -1,0 +1,346 @@
+{
+  "files": {
+    "case.json": "abd515072c53b4201e41a1a84f39c77d77dc4345ee01f5affe951472f5f8330f",
+    "history.json": "04a145a2c307d5a22554164cef06fcc57d191bfd22845babe7fe6036c6d86390",
+    "start\\controls.js": "d6e0628f43a9c1277fd5a8a9227d7e4d18ab8be8aeb8dbe0d25dc74ae1514a32",
+    "start\\game.js": "52e1f7cf93016a59a9cbebcc94e47708b103eeee5f80031da974ab0570308d71",
+    "frame.html": "7fd5a2d44df9d7f7e50bf2334637749187385b30c2a06b2ce118bb60efbfdd83"
+  },
+  "verifier": "a8f31cfcd173fd02906c77a8c2a35ead6cb8340988ce31af1e327c20270b5f7b",
+  "runner": "03b2f796accc40b9c1ecaf9d40913933567440fc3f76dca281a6fec0398be91b",
+  "rules_verifier": "e487e544fb8cbdd754457f77a3b620adf74ba2069a0b41df0d0656fdf6d20754",
+  "preflight": {
+    "negative": [
+      {
+        "id": "same-brick",
+        "title": "同一块砖只计一次分",
+        "expected": 10,
+        "actual": 10,
+        "ok": true
+      },
+      {
+        "id": "distinct",
+        "title": "两块砖分别计分",
+        "expected": 20,
+        "actual": 20,
+        "ok": true
+      },
+      {
+        "id": "keyboard",
+        "title": "左右移动挡板",
+        "expected": true,
+        "actual": true,
+        "ok": true
+      },
+      {
+        "id": "restart",
+        "title": "重新开始清零",
+        "expected": true,
+        "actual": true,
+        "ok": true
+      },
+      {
+        "id": "key-left",
+        "expected": 0.445,
+        "actual": 0.44499999999999995,
+        "ok": true
+      },
+      {
+        "id": "key-right",
+        "expected": 0.5,
+        "actual": 0.5,
+        "ok": true
+      },
+      {
+        "id": "tap-left",
+        "expected": 0.445,
+        "actual": 0.19958012926357505,
+        "ok": false
+      },
+      {
+        "id": "tap-right",
+        "expected": 0.25458012926357504,
+        "actual": 0.800419870736425,
+        "ok": false
+      },
+      {
+        "id": "drag-move",
+        "expected": 0.65,
+        "actual": 0.6494551115723923,
+        "ok": true
+      },
+      {
+        "id": "drag-follow",
+        "expected": 0.72,
+        "actual": 0.7204085483794876,
+        "ok": true
+      },
+      {
+        "id": "drag-release",
+        "expected": 0.7204085483794876,
+        "actual": 0.7204085483794876,
+        "ok": true
+      }
+    ],
+    "positive": [
+      {
+        "id": "same-brick",
+        "title": "同一块砖只计一次分",
+        "expected": 10,
+        "actual": 10,
+        "ok": true
+      },
+      {
+        "id": "distinct",
+        "title": "两块砖分别计分",
+        "expected": 20,
+        "actual": 20,
+        "ok": true
+      },
+      {
+        "id": "keyboard",
+        "title": "左右移动挡板",
+        "expected": true,
+        "actual": true,
+        "ok": true
+      },
+      {
+        "id": "restart",
+        "title": "重新开始清零",
+        "expected": true,
+        "actual": true,
+        "ok": true
+      },
+      {
+        "id": "key-left",
+        "expected": 0.445,
+        "actual": 0.44499999999999995,
+        "ok": true
+      },
+      {
+        "id": "key-right",
+        "expected": 0.5,
+        "actual": 0.5,
+        "ok": true
+      },
+      {
+        "id": "tap-left",
+        "expected": 0.445,
+        "actual": 0.44499999999999995,
+        "ok": true
+      },
+      {
+        "id": "tap-right",
+        "expected": 0.49999999999999994,
+        "actual": 0.5,
+        "ok": true
+      },
+      {
+        "id": "drag-move",
+        "expected": 0.65,
+        "actual": 0.6494551115723923,
+        "ok": true
+      },
+      {
+        "id": "drag-follow",
+        "expected": 0.72,
+        "actual": 0.7204085483794876,
+        "ok": true
+      },
+      {
+        "id": "drag-release",
+        "expected": 0.7204085483794876,
+        "actual": 0.7204085483794876,
+        "ok": true
+      }
+    ],
+    "groups": {
+      "A": {
+        "estimate_before": 11893,
+        "estimate_after": 11893,
+        "limit": 61440,
+        "schema_tokens": 584,
+        "messages": 16,
+        "user_messages": 2,
+        "changes": [],
+        "fits": true,
+        "sources": [
+          {
+            "kind": "human",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "verify_game",
+            "call_id": "collision_trace"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "read_file",
+            "call_id": "old_source"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "edit_file",
+            "call_id": "missed_edit"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "edit_file",
+            "call_id": "fixed_score"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "read_file",
+            "call_id": "latest_source"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "verify_game",
+            "call_id": "rules_check"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "human",
+            "name": null,
+            "call_id": null
+          }
+        ]
+      },
+      "B": {
+        "estimate_before": 11893,
+        "estimate_after": 2333,
+        "limit": 6000,
+        "schema_tokens": 584,
+        "messages": 16,
+        "user_messages": 2,
+        "changes": [
+          {
+            "tool": "verify_game",
+            "call_id": "collision_trace",
+            "saved": 9560
+          }
+        ],
+        "fits": true,
+        "sources": [
+          {
+            "kind": "human",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "verify_game",
+            "call_id": "collision_trace"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "read_file",
+            "call_id": "old_source"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "edit_file",
+            "call_id": "missed_edit"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "edit_file",
+            "call_id": "fixed_score"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "read_file",
+            "call_id": "latest_source"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "tool",
+            "name": "verify_game",
+            "call_id": "rules_check"
+          },
+          {
+            "kind": "ai",
+            "name": null,
+            "call_id": null
+          },
+          {
+            "kind": "human",
+            "name": null,
+            "call_id": null
+          }
+        ]
+      }
+    }
+  },
+  "journal_sha256": {
+    "A1": "335ac7cd6fbcdb09fcfdd87ef7a23b8737ce2e26b02758f17c9d43231f05eb70",
+    "B1": "c3e7cd1a969d119c21ce0deb89ed1c04bbbed7da54b7f78c463e317e56cd4b09",
+    "B2": "2c4904746ec1182f46a798d651a4943936fa6ffb83bde353fa7bf2278f5367e0",
+    "A2": "1dfa38ea5424895e46b9e5781ba9828a9ec3ab72aa5eb4e35b6283f312e4dae4"
+  }
+}
