@@ -121,14 +121,15 @@ def _existing_event_count(run_id: str) -> int:
         return sum(1 for _ in fh)
 
 
-def _graph_for(workspace, run_id, model, saver, bus, *, dispatch=False):
+def _graph_for(workspace, run_id, model, saver, bus, *, dispatch=False, db_path=None, model_override=None):
     if dispatch:
         from server.studio.dispatch import build_dispatch
         from server.studio.recording import last_capture
         if workspace.resolve() != case.workspace_for(run_id):
             raise ValueError("派单只能在本次打砖块副本中执行。")
         capture = case.Capture(workspace, bus, *last_capture(LOG_DIR / f"{run_id}.jsonl"))
-        return build_dispatch(model, workspace, saver, bus, capture)
+        return build_dispatch(model, workspace, saver, bus, capture, database=Path(db_path or DEFAULT_DB),
+                              model_factory=lambda: make_model(model_override))
     if workspace.resolve() == case.workspace_for(run_id):
         from server.studio.recording import last_capture, run_handbook
         from server.studio.rules import HANDBOOK, Handbook
@@ -278,6 +279,7 @@ async def _run(
     run_id: str | None = None,
     project: str = memory.DEFAULT_PROJECT,
     dispatch: bool = False,
+    challenge: bool = False,
 ) -> dict:
     # Web 会先定 run_id 再起子进程，好让前端立刻知道去 tail 哪个文件
     run_id = run_id or new_run_id()
@@ -291,8 +293,11 @@ async def _run(
     inputs = initial_state(
         workspace=str(workspace), max_steps=max_steps, max_tokens=max_tokens, task=task
     )
+    dispatch = dispatch or challenge
     if dispatch:
         inputs["breakout_dispatch"] = True
+    if challenge:
+        inputs["challenge_project"] = project
 
     console.print(f"[dim]run_id={run_id}  workspace={workspace}[/dim]\n")
     console.print(Panel(task, title="任务", border_style="blue"))
@@ -300,10 +305,11 @@ async def _run(
         "run.started",
         task=task,
         workspace=str(workspace),
-        model=getattr(model, "model_name", "?"),
+        model=getattr(model, "model_name", os.getenv("LLM_MODEL", "deepseek-chat")),
         max_steps=max_steps,
         max_tokens=max_tokens,
         **({"mode": "team", "breakout_dispatch": True} if dispatch else {}),
+        **({"challenge_project": project} if challenge else {}),
     )
 
     try:
@@ -313,7 +319,11 @@ async def _run(
             if notes:
                 inputs["messages"].insert(0, memory.message(project, notes))
         async with open_checkpointer(db_path or DEFAULT_DB) as saver:
-            graph = _graph_for(workspace, run_id, model, saver, bus, dispatch=dispatch)
+            if challenge:
+                from server.studio.rules import HANDBOOK, Handbook
+                book = Handbook(HANDBOOK.read_text(encoding="utf-8"))
+                bus.log("rules.snapshot", revision=book.revision, source=book.source)
+            graph = _graph_for(workspace, run_id, model, saver, bus, dispatch=dispatch, db_path=db_path)
             await _drive(graph, inputs, config, translator, bus)
             pending = _pending_request(await graph.aget_state(config))
             # run 模式的结论就是最后那条 AI 消息（已经以 msg.completed 呈现），
@@ -342,6 +352,7 @@ async def _resume(
     run_id: str,
     *,
     model=None,
+    model_override=None,
     stream: bool = True,
     max_steps: int | None = None,
     max_tokens: int | None = None,
@@ -391,14 +402,22 @@ async def _resume(
             translator = Translator(bus)
             if checkpoint_id and ws.resolve() == case.workspace_for(run_id):
                 raise ValueError("案例历史版本可在 Studio 中回看。实时修复请从新副本开始。")
-            graph = _graph_for(ws, run_id, model or make_model(), saver, bus, dispatch=dispatch)
+            if not dispatch and model is None:
+                model = make_model(model_override)
+            graph = _graph_for(ws, run_id, model, saver, bus, dispatch=dispatch, db_path=db_path,
+                               model_override=model_override)
             config = thread_config(run_id)
             if checkpoint_id:
                 config["configurable"]["checkpoint_id"] = checkpoint_id
             snapshot = await graph.aget_state(config)
             pending = _pending_request(snapshot)
-            if dispatch and pending and decision is not _UNSET and decision not in ({"type": "approve"}, {"type": "deny"}):
-                raise ValueError("请选择批准或拒绝派单。")
+            if dispatch and pending and decision is not _UNSET:
+                if values.get("challenge_project") and _is_question(pending):
+                    from server.studio.regressions import valid_sequence
+                    if not valid_sequence(decision):
+                        raise ValueError("请选择 1 至 16 次砖 A 或砖 B 的碰撞")
+                elif decision not in ({"type": "approve"}, {"type": "deny"}):
+                    raise ValueError("请选择批准或拒绝派单。")
 
             if not snapshot.next and pending is None:
                 console.print(
@@ -819,7 +838,8 @@ def run(
 @app.command()
 def studio(run_id: str | None = typer.Option(None, "--run-id"),
            project: str = typer.Option(memory.DEFAULT_PROJECT, "--project"),
-           dispatch: bool = typer.Option(False, "--dispatch", help="派单给修复 worker，等待一次审批")) -> None:
+           dispatch: bool = typer.Option(False, "--dispatch", help="派单给修复 worker，等待一次审批"),
+           challenge: bool = typer.Option(False, "--challenge", help="在独立副本中编排碰撞题目")) -> None:
     """在独立副本中录制一次打砖块修复。"""
     from server.obs import is_valid_run_id
     from pydantic import TypeAdapter, ValidationError
@@ -831,10 +851,11 @@ def studio(run_id: str | None = typer.Option(None, "--run-id"),
     if not is_valid_run_id(run_id):
         raise typer.BadParameter("无效的 run ID")
     _ensure_fresh_run_id(run_id)
-    model = make_model()
-    workspace = case.prepare(run_id)
-    asyncio.run(_run(case.TASK, workspace, 10, model, run_id=run_id, max_tokens=32000,
-                     stream=False, project=project, dispatch=dispatch))
+    model = None if challenge else make_model()
+    workspace = case.prepare(run_id, challenge=challenge)
+    task = "打砖块重复计分挑战，按用户选择的碰撞顺序修复。" if challenge else case.TASK
+    asyncio.run(_run(task, workspace, 10, model, run_id=run_id, max_tokens=32000,
+                     stream=False, project=project, dispatch=dispatch, challenge=challenge))
 
 
 @app.command()
@@ -935,7 +956,7 @@ def resume(
     asyncio.run(
         _resume(
             run_id,
-            model=make_model(model),
+            model_override=model,
             stream=not quiet,
             max_steps=max_steps,
             max_tokens=max_tokens,

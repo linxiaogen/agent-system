@@ -103,6 +103,12 @@ def project(path: Path) -> dict:
         payload = {}
         if kind == "run.started":
             result["model"] = data.get("model", "")
+            if project_name := data.get("challenge_project"):
+                result["challenge"] = {"project": project_name}
+        elif kind == "challenge.selected":
+            result["challenge"]["problem"] = data["problem"]
+        elif kind == "team.worker" and "challenge" in result:
+            result["challenge"]["conclusion"] = data.get("text", "")
         elif kind == "approval.requested" and data.get("dispatch"):
             result["dispatch"] = {**data["dispatch"], "status": "pending"}
         elif kind == "approval.resolved" and "dispatch" in result:

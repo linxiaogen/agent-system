@@ -19,4 +19,26 @@ const results = suite.map(([id, title, body, expected]) => {
     return { id, title, expected, actual: null, ok: false, error: "游戏逻辑执行失败" };
   }
 });
+const sequence = process.argv[2];
+if (sequence !== undefined) {
+  if (!/^[AB]{1,16}$/.test(sequence)) throw new Error("Invalid collision sequence");
+  const context = vm.createContext(Object.create(null), {
+    codeGeneration: { strings: false, wasm: false }, microtaskMode: "afterEvaluate"
+  });
+  let ready = true;
+  try {
+    vm.runInContext(source + "\n;const trialState = newGame();", context, {timeout: 250});
+  } catch { ready = false; }
+  for (const [index, brick] of [...sequence].entries()) {
+    let actual = null;
+    if (ready) {
+      try {
+        const brickId = brick === "A" ? 1 : 2;
+        const score = vm.runInContext(`hitBrick(trialState, ${brickId}); trialState.score`, context, {timeout: 250});
+        if (Number.isFinite(score)) actual = score;
+      } catch { ready = false; }
+    }
+    results.push({id: `collision-${index + 1}`, title: `第 ${index + 1} 步 · 砖 ${brick}`, actual});
+  }
+}
 process.stdout.write(JSON.stringify(results));

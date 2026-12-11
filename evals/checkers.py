@@ -160,6 +160,10 @@ def check_mode_consistency(events: list[dict[str, Any]]) -> list[Issue]:
 
 
 def check_dispatch(events: list[dict[str, Any]]) -> list[Issue]:
+    if events[-1]["type"] == "run.paused" and events[0].get("data", {}).get("challenge_project") and not _of(events, "approval.requested"):
+        if any(e["type"] in {"llm.request", "worker.tool.call", "team.planned"} for e in events):
+            return [Issue("error", "dispatch", "出题期间已启动 worker")]
+        return [] if _of(events, "ask.requested") else [Issue("error", "dispatch", "缺少出题请求")]
     expected = ["approval.requested"]
     actual = []
     approved = False
