@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import hashlib
+import re
 from uuid import uuid4
 import time
 from pathlib import Path
@@ -46,6 +47,21 @@ _EXTRA_IGNORED = {
     if name.strip()
 }
 _IGNORED_DIRS |= _EXTRA_IGNORED
+
+
+def _walk_files(base: Path):
+    """遍历目录下的文件，跳过忽略目录和符号链接，并设一个上界防止在巨树里跑飞。"""
+    seen = 0
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = sorted(d for d in dirnames if d not in _IGNORED_DIRS)
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            if path.is_symlink():
+                continue
+            seen += 1
+            if seen > 2000:
+                return
+            yield path
 
 
 def _empty_dir_message(path: str) -> str:
@@ -261,9 +277,72 @@ def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str
             diff=unified_diff(name, text, updated),
         )
 
+    @tool(response_format="content_and_artifact")
+    def search_text(pattern: str, path: str = ".", max_results: int = 40):
+        """在工作区的文本文件里搜索，返回「文件:行号: 内容」。
+
+        定位代码用它，不要一上来就整文件 read_file：先搜到几处，再只读那几处，
+        省下的上下文是数量级的。
+
+        pattern 按正则匹配（普通文字也可以；正则写错会自动退回按字面量搜）。
+        path 可以是目录，也可以是单个文件。
+
+        Args:
+            pattern: 要搜索的内容，正则或普通文本。
+            path: 搜索起点，相对工作区；默认整个工作区。
+            max_results: 最多返回多少条命中，默认 40。
+        """
+        start_time = time.perf_counter()
+        try:
+            base = resolve_inside(root, path)
+        except WorkspaceError as exc:
+            return fail(f"ERROR: {exc}", start_time)
+        if not base.exists():
+            return fail(f"ERROR: 路径不存在：{path}", start_time)
+
+        note = ""
+        try:
+            matcher = re.compile(pattern)
+        except re.error as exc:
+            if not pattern:
+                return fail("ERROR: pattern 不能为空", start_time)
+            matcher = re.compile(re.escape(pattern))
+            note = f"（正则无效：{exc}，已按字面量搜索）"
+
+        limit = max(1, min(int(max_results or 40), 200))
+        files = [base] if base.is_file() else _walk_files(base)
+        hits: list[str] = []
+        scanned = 0
+        for candidate in files:
+            if len(hits) >= limit or time.perf_counter() - start_time > 8:
+                break
+            try:
+                if candidate.stat().st_size > 2_000_000:  # 超大文件不扫，免得一次搜索把内存吃掉
+                    continue
+                raw = candidate.read_bytes()
+            except OSError:
+                continue
+            if b"\0" in raw[:8192]:  # 二进制，跳过
+                continue
+            scanned += 1
+            text = raw.decode("utf-8", errors="replace")
+            name = rel(root, candidate)
+            for number, line in enumerate(text.splitlines(), 1):
+                if matcher.search(line):
+                    hits.append(f"{name}:{number}: {line.strip()[:200]}")
+                    if len(hits) >= limit:
+                        break
+
+        if not hits:
+            return ok(f"没有匹配 {pattern!r}（扫了 {scanned} 个文件）{note}", start_time, count=0)
+
+        head = f"{len(hits)} 处匹配（扫了 {scanned} 个文件）{note}"
+        tail = "\n…（已到上限，用 path 或更精确的 pattern 缩小范围）" if len(hits) >= limit else ""
+        return ok(f"{head}\n" + "\n".join(hits) + tail, start_time, count=len(hits))
+
     if readonly:
-        return [list_files, read_file]
+        return [list_files, read_file, search_text]
     if editable_file is not None:
         return [read_file, edit_file]
 
-    return [list_files, read_file, write_file, edit_file]
+    return [list_files, read_file, write_file, edit_file, search_text]

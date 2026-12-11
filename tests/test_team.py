@@ -321,5 +321,6 @@ def test_worker_only_gets_readonly_tools(tmp_path: Path, monkeypatch) -> None:
     assert seen.get("readonly") is True, "worker 子图必须用只读工具"
 
     names = [tool.name for tool in build_fs_tools(str(tmp_path), readonly=True)]
-    assert names == ["list_files", "read_file"]
-    assert "write_file" not in names and "edit_file" not in names
+    # 只读 = 不能写、不能执行；搜索是只读的，给 worker 反而更省上下文
+    assert names == ["list_files", "read_file", "search_text"]
+    assert not {"write_file", "edit_file", "run_command"} & set(names)

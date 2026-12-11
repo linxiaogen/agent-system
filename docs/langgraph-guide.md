@@ -415,7 +415,7 @@ server/graph/fanout.py   M3 的扇出图：planner → Send×N → worker×N →
 server/graph/team.py     M4 的团队图：supervisor → Send×N → worker[子图] → 评审/返工
 server/graph/policy.py   审批策略：哪些命令必须先问人
 server/tools/base.py     路径沙箱 / 输出裁剪 / unified diff
-server/tools/fs.py       list / read / write / edit，全部经过路径沙箱
+server/tools/fs.py       list / read / search / write / edit，全部经过路径沙箱
                          （list_files 默认跳过 .git/.venv/.tmp/data 等，可用 AGENT_IGNORE_DIRS 追加）
 server/tools/shell.py    run_command，强制超时 + 输出截断
 server/tools/ask.py      ask_user：在工具里 interrupt()，停下来等人回答

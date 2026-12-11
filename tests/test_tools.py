@@ -102,3 +102,76 @@ def test_truncate_announces_cut() -> None:
     out = truncate("x" * 100, limit=10)
     assert out.startswith("x" * 10)
     assert "已截断 90" in out
+
+
+# --------------------------------------------------------------------------- #
+# search_text：先定位再读，别整文件读
+# --------------------------------------------------------------------------- #
+def test_search_text_finds_lines_across_files(workspace: Path) -> None:
+    (workspace / "sub" / "deep.py").write_text("def target():\n    pass\n", encoding="utf-8")
+    search = _by_name(build_default_tools(str(workspace)), "search_text")
+
+    out = search.invoke({"pattern": "def target"})
+
+    assert "sub/deep.py:1:" in out
+    assert "1 处匹配" in out
+
+
+def test_search_text_reports_no_match(workspace: Path) -> None:
+    search = _by_name(build_default_tools(str(workspace)), "search_text")
+
+    out = search.invoke({"pattern": "根本不存在的东西"})
+
+    assert "没有匹配" in out
+
+
+def test_search_text_rejects_escape(workspace: Path) -> None:
+    search = _by_name(build_default_tools(str(workspace)), "search_text")
+
+    out = search.invoke({"pattern": "x", "path": "../../"})
+
+    assert out.startswith("ERROR:")
+
+
+def test_search_text_survives_bad_regex(workspace: Path) -> None:
+    """模型经常手滑写坏正则：退回字面量搜，别抛异常。"""
+    (workspace / "a.txt").write_text("a[b\n", encoding="utf-8")  # 未闭合的字符类，正则不合法
+    search = _by_name(build_default_tools(str(workspace)), "search_text")
+
+    out = search.invoke({"pattern": "a[b"})
+
+    assert "按字面量搜索" in out
+    assert "a.txt:1:" in out
+
+
+def test_search_text_skips_binary_and_ignored_dirs(workspace: Path) -> None:
+    (workspace / "blob.bin").write_bytes(b"\x00\x01needle\x00")
+    (workspace / "node_modules").mkdir()
+    (workspace / "node_modules" / "x.js").write_text("needle\n", encoding="utf-8")
+    (workspace / "ok.txt").write_text("needle\n", encoding="utf-8")
+    search = _by_name(build_default_tools(str(workspace)), "search_text")
+
+    out = search.invoke({"pattern": "needle"})
+
+    assert "ok.txt:1:" in out
+    assert "blob.bin" not in out
+    assert "node_modules" not in out
+
+
+def test_search_text_caps_results(workspace: Path) -> None:
+    (workspace / "many.txt").write_text("hit\n" * 50, encoding="utf-8")
+    search = _by_name(build_default_tools(str(workspace)), "search_text")
+
+    out = search.invoke({"pattern": "hit", "max_results": 5})
+
+    assert "已到上限" in out
+    assert out.count("many.txt:") == 5
+
+
+def test_readonly_tools_can_search(workspace: Path) -> None:
+    """team 的 worker 是只读的，但也应该能搜——不然它只能逐个文件读。"""
+    from server.tools.fs import build_fs_tools
+
+    names = {tool.name for tool in build_fs_tools(str(workspace), readonly=True)}
+
+    assert names == {"list_files", "read_file", "search_text"}
