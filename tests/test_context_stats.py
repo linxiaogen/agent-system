@@ -28,10 +28,11 @@ def _log(tmp_path: Path, *, compact: bool = False, peak: int = 3000) -> Path:
     return path
 
 
-def test_measure_picks_the_peak() -> None:
+def test_measure_picks_the_peak(tmp_path: Path) -> None:
     import json as _json
 
-    rows = [_json.loads(line) for line in _log(Path("."), peak=9000).read_text().splitlines()]
+    log = _log(tmp_path, peak=9000)  # 写到 tmp_path，别落到仓库根
+    rows = [_json.loads(line) for line in log.read_text().splitlines()]
     row = measure(rows, "r1")
 
     assert row is not None
