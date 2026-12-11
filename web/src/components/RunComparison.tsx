@@ -17,6 +17,7 @@ export interface RunComparisonProps {
   events: RunEvent[];
   authenticated: boolean;
   demo: boolean;
+  actions?: ReactNode;
 }
 
 const statuses: Record<string, string> = {
@@ -196,19 +197,20 @@ function ComparisonPicker(props: RunComparisonProps) {
     <section className="run-comparison" aria-label="两次运行对照">
       <div className="rc-toolbar">
         <h2>两次运行对照 {demo && <small>静态录像</small>}</h2>
-        {right && (
-          <label>对照记录
-            <select name="comparison-run" value={right.run_id} onChange={e => setChoice(e.target.value)} onKeyDown={e => e.stopPropagation()}>
-              {options.map(r => (
-                <option key={r.run_id} value={r.run_id}>
-                  {modeName(r.mode)} · {r.has_workspace_files && !authenticated ? "需登录" :
-                    taskMatch(current, r) === "起始任务相同" ? "同题" : r.task || "任务未记录"} · {r.run_id}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        {props.actions && <div className="rc-actions" role="group" aria-label="对照操作">{props.actions}</div>}
       </div>
+      {right && (
+        <label className="rc-picker">对照记录
+          <select name="comparison-run" value={right.run_id} onChange={e => setChoice(e.target.value)} onKeyDown={e => e.stopPropagation()}>
+            {options.map(r => (
+              <option key={r.run_id} value={r.run_id}>
+                {modeName(r.mode)} · {r.has_workspace_files && !authenticated ? "需登录" :
+                  taskMatch(current, r) === "起始任务相同" ? "同题" : r.task || "任务未记录"} · {r.run_id}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {right ? (
         <Pair key={JSON.stringify([right.run_id, right.events, right.status, right.updated_at, right.has_workspace_files, authenticated, demo])}
           current={current} events={props.events} authenticated={authenticated} demo={demo} right={right} />

@@ -12,6 +12,8 @@ import { Composer } from "./components/Composer";
 import type { TaskDraft } from "./components/Composer";
 import { TeamInvestigation } from "./components/TeamInvestigation";
 import { ContextInspector } from "./components/ContextInspector";
+import { BlindReview } from "./components/BlindReview";
+import type { ReviewDraft } from "./components/BlindReview";
 import { RunComparison } from "./components/RunComparison";
 import { ContinueBox } from "./components/ContinueBox";
 import { LoginForm } from "./components/LoginForm";
@@ -27,6 +29,9 @@ type RunView = "时间线" | "团队协作" | "上下文" | "运行对照";
 const panels: Record<RunView, string> = {时间线:"timeline", 团队协作:"team", 上下文:"context", 运行对照:"compare"};
 
 export default function App() {
+  const [blind,setBlind] = useState<{draft?:ReviewDraft; initial?:string}|null>(()=>{
+    const id=new URLSearchParams(location.search).get("blind");return id?{initial:id}:null;
+  });
   const [session, setSession] = useState<Session | null>(null);
   const [runs, setRuns] = useState<RunSummaryRow[]>([]);
   const [current, setCurrent] = useState<RunSummaryRow | null>(null);
@@ -482,6 +487,7 @@ export default function App() {
           ) : null}
         </div>
       </header>
+      {blind && session?.authenticated && <BlindReview {...blind} close={()=>setBlind(null)}/>}
 
       <div className="relative flex min-h-0 flex-1">
         {/* 窄屏是抽屉，lg 以上常驻；点条目后自动收起 */}
@@ -562,13 +568,13 @@ export default function App() {
                     index={evidence} onEvidence={claim => setShownClaim({run: current.run_id, claim})}/>}
                   {view === "上下文" && <ContextInspector runId={current.run_id} events={events}
                     authenticated={Boolean(session?.authenticated)} demo={demo}/>}
-                  {view === "运行对照" && <>
-                    {session?.authenticated && current.task && <button className="work-draft-link" type="button"
-                      onClick={() => openDraft({task: current.task!, workspace: current.workspace ?? "",
+                  {view === "运行对照" && <RunComparison current={current} runs={runs} events={events}
+                    authenticated={Boolean(session?.authenticated)} demo={demo}
+                    actions={session?.authenticated && <>
+                      {current.task && <button type="button" onClick={() => openDraft({task: current.task!, workspace: current.workspace ?? "",
                         files: evidence.files, mode: current.mode === "team" ? "run" : "team"})}>用同题新建对照</button>}
-                    <RunComparison current={current} runs={runs} events={events}
-                      authenticated={Boolean(session?.authenticated)} demo={demo}/>
-                  </>}
+                      <button type="button" onClick={()=>setBlind({})}>同题盲评</button>
+                    </>}/>}
                 </div>
               ) : <>
               {current?.task && (
@@ -608,6 +614,10 @@ export default function App() {
                 finished={liveStatus === "finished" || liveStatus === "failed"}
                 showTools={showTools}
                 hasRun={Boolean(current)}
+                onSaveQuestion={session?.authenticated && current ? (original,seq)=>{
+                  const follow=events.filter(e=>e.type==="run.continued" && e.seq<=seq).at(-1);
+                  setBlind({draft:{original,prompt:follow?.type==="run.continued"?follow.data.text:current.task??"",workspace:current.workspace??"",files:evidence.files}});
+                }:undefined}
                 onRetry={retry}
                 onDecide={(decision) => {
                   const runId = currentRef.current?.run_id;
@@ -660,6 +670,9 @@ export default function App() {
                 focusToken={composerFocus}
                 onCreate={create}
               />
+              {startingChat && runs.length === 0 && <button type="button"
+                className="mt-3 text-sm text-dim hover:text-accent focus-visible:outline-accent"
+                onClick={()=>setBlind({})}>从评测题开始</button>}
             </div>
           )}
           {!startingChat && view === "时间线" && artifactsVisible && (

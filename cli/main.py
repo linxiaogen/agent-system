@@ -302,6 +302,7 @@ async def _run(
     challenge: bool = False,
     selected_files: list[str] | None = None,
     attachment_ids: list[str] | None = None,
+    workspace_context: bool = True,
 ) -> dict:
     # Web 会先定 run_id 再起子进程，好让前端立刻知道去 tail 哪个文件
     run_id = run_id or new_run_id()
@@ -309,7 +310,7 @@ async def _run(
         from server.tools.materials import validate_files
         selected_files = validate_files(workspace, selected_files)
     materials = None
-    if workspace.resolve() != case.workspace_for(run_id):
+    if workspace_context and workspace.resolve() != case.workspace_for(run_id):
         context, message, info = chat_materials.turn(db_path or DEFAULT_DB, workspace, task, attachment_ids or [])
         if any(info.values()):
             (LOG_DIR / f"{run_id}.private").parent.mkdir(parents=True, exist_ok=True)
@@ -899,6 +900,7 @@ def run(
     run_id: str | None = typer.Option(None, "--run-id", help="指定 run id（Web 起子进程时用）"),
     files: list[str] = typer.Option([], "--file", help="选择工作区材料，可重复指定"),
     attachments: list[str] = typer.Option([], "--attachment", help="工作区中的上传附件编号"),
+    no_workspace_context: bool = typer.Option(False, "--no-workspace-context", help="本次不载入工作区知识库和记忆"),
 ) -> None:
     """在一个工作区里跑一个任务。"""
     ws = workspace.resolve()
@@ -920,6 +922,7 @@ def run(
             run_id=run_id,
             selected_files=files,
             attachment_ids=attachments,
+            workspace_context=not no_workspace_context,
         )
     )
 

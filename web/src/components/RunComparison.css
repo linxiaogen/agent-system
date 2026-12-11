@@ -6,10 +6,12 @@
   color: var(--color-text);
   overflow-wrap: anywhere;
 }
-.rc-toolbar, .rc-toolbar label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rc-toolbar, .rc-actions, .rc-picker { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .rc-toolbar { justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
-.rc-toolbar label { width: min(100%, 27rem); font-size: 13px; color: var(--color-dim); }
-.rc-toolbar select { min-width: 0; flex: 1; padding: 7px 8px; border: 1px solid var(--color-line); border-radius: 6px; background: var(--color-panel); color: var(--color-text); }
+.rc-actions { flex-wrap: wrap; }
+.rc-actions button { border: 1px solid var(--color-line); border-radius: 6px; padding: 4px 10px; background: var(--color-panel); font-size: 13px; }
+.rc-picker { width: min(100%, 27rem); margin-bottom: 14px; font-size: 13px; color: var(--color-dim); }
+.rc-picker select { min-width: 0; flex: 1; padding: 7px 8px; border: 1px solid var(--color-line); border-radius: 6px; background: var(--color-panel); color: var(--color-text); }
 .rc-toolbar h2 { font-size: 20px; font-weight: 650; color: var(--color-heading); }
 .rc-task { margin: 12px 0; }
 .rc-task h3, .run-comparison small, .rc-muted { font-size: 12px; font-weight: normal; color: var(--color-dim); }
@@ -43,7 +45,7 @@
 .rc-notice { color: var(--color-dim); font-weight: normal; font-size: 13px; }
 .rc-notice button { margin-inline-start: 8px; }
 @container (max-width: 620px) {
-  .rc-toolbar label { width: 100%; }
+  .rc-picker { width: 100%; }
   .rc-matrix { display: block; }
   .rc-matrix :is(thead, tbody) { display: block; }
   .rc-matrix tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
