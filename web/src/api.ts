@@ -69,7 +69,7 @@ export const api = {
   demoEvents: (runId: string) => demoEvents(runId),
   demoMode,
 
-  create: (body: { task: string; workspace: string | null; mode: RunMode; n: number | null; selected_files?: string[] }) =>
+  create: (body: { task: string; workspace: string | null; mode: RunMode; n: number | null; selected_files?: string[]; attachment_ids?: string[] }) =>
     request<{ run_id: string; mode: string }>("/api/runs", {
       method: "POST",
       body: JSON.stringify(body),
@@ -82,10 +82,10 @@ export const api = {
     }),
 
   /** 在已有 run 的上下文里接着说一句（同一个 thread） */
-  send: (runId: string, text: string) =>
+  send: (runId: string, text: string, attachment_ids?: string[]) =>
     request<{ run_id: string; pid: number }>(`/api/runs/${encodeURIComponent(runId)}/message`, {
       method: "POST",
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, attachment_ids }),
     }),
 
   cancel: (runId: string) =>

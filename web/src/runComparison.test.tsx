@@ -98,6 +98,7 @@ describe("证据覆盖", () => {
       result(10, 0, true, 2), { ...result(11, 1), run_id: "other" }]);
     expect(data.files).toEqual(["src.py", "test_src.py", "unused.py"]);
     expect([...data.reads.keys()]).toEqual(["test_src.py", "src.py"]);
+    expect(data.reads.get("test_src.py")?.[0]?.kind).toBeUndefined();
     expect(data.reads.get("src.py")?.map(r => [r.seq, r.output])).toEqual([[5, "原文 5"], [7, "原文 7"]]);
   });
 
@@ -113,7 +114,7 @@ describe("证据覆盖", () => {
         kind: "test_file", path: "test_src.py", start: 3, end: 3, version: "hash", excerpt: "assert denied",
       },
     }), receipt(3, "failed"), receipt(4, "passed"), final(5, "其他用例也通过")]);
-    expect(data.reads.get("test_src.py")?.[0]).toMatchObject({ range: "L3–3", version: "hash" });
+    expect(data.reads.get("test_src.py")?.[0]).toMatchObject({ kind: "test_file", range: "L3–3", version: "hash" });
     expect(data.tests.map(t => [t.seq, t.status, t.output])).toEqual([[3, "failed", "failed"], [4, "passed", "passed"]]);
   });
 

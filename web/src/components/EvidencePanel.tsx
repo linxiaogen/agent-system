@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { lastExecution, resultLabels } from "../evidence";
+import { useLayoutEffect, useRef } from "react";
+import { executionForClaim, resultLabels } from "../evidence";
 import type { Claim, EvidenceIndex } from "../evidence";
 import { Markdown } from "./Markdown";
 
@@ -15,10 +15,14 @@ export function EvidencePanel({
   jump: (seq: number) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = dialog.current!;
+    const trigger = document.activeElement;
     el.showModal();
-    return () => el.close();
+    return () => {
+      el.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({preventScroll: true});
+    };
   }, []);
   return (
     <dialog
@@ -35,33 +39,34 @@ export function EvidencePanel({
         <button onClick={close}>关闭</button>
       </header>
       <Markdown text={claim.text} />
-      {claim.invalid && <p role="status">有引用未匹配到本次读取的行。</p>}
       {claim.reads.map((r, i) => (
         <section key={i}>
-          <h3>{r.kind === "test_file" ? "已读测试" : "已读源码"}</h3>
+          <h3>{r.kind === "document" ? "资料原文" : r.kind === "test_file" ? "已读测试" : "已读源码"}</h3>
           {r.worker !== undefined && <small>{r.round ? `第 ${r.round} 轮 · ` : ""}Worker {r.worker + 1}</small>}
           <code>
             {r.path} · L{r.start}–{r.end}
           </code>
           <small>
-            读取版本 {r.version.slice(0, 8)}
+            {r.version && `读取版本 ${r.version.slice(0, 8)}`}
             {r.truncated && " · 工具返回的内容已截断"}
           </small>
-          <pre>
-            {r.excerpt
-              .split("\n")
-              .map((s, n) => r.start + n + "  " + s)
-              .join("\n")}
+          <pre className="work-source">
+            {r.excerpt.split(/\r?\n/).map((line, n) => (
+              <span className="work-source-line" key={n}>
+                <span className="line-number">{r.start + n}</span>{" "}
+                <code>{line}{"\n"}</code>
+              </span>
+            ))}
           </pre>
-          <button onClick={() => jump(r.seq)}>定位读取事件 #{r.seq}</button>
+          <button onClick={() => jump(r.seq)}>定位{r.kind === "document" ? "检索" : "读取"}事件 #{r.seq}</button>
         </section>
       ))}
       {claim.targets.map((target) => {
-        const t = lastExecution(index, target);
+        const t = executionForClaim(index, target, claim.at);
         return (
           <section key={target}>
             <h3>
-              {t ? "本次运行 · " + resultLabels[t.status] : "本次尚未运行"}
+              {t ? (t.seq > claim.at ? "结论之后实际运行" : "实际运行测试") + " · " + resultLabels[t.status] : "本次尚未运行"}
             </h3>
             <code>
               {target.split("::")[0]}

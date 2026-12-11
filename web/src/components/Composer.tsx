@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { RunMode } from "../types";
+import { modes } from "../runModes";
 import { FilePicker } from "./FilePicker";
 import { TaskField } from "./TaskField";
+import { ChatMaterialsBar, uploadAttachments } from "./ChatMaterials";
+import { AttachmentChips, ChatIcon, SendButton } from "./ChatControls";
 
 export interface TaskDraft {
   task: string; workspace: string; mode: RunMode; files: string[];
@@ -23,6 +26,7 @@ interface Props {
     mode: RunMode;
     n: number | null;
     selected_files?: string[];
+    attachment_ids?: string[];
   }) => Promise<boolean>;
 }
 
@@ -32,9 +36,7 @@ const MODE_LIMITS: Record<RunMode, [number, number] | null> = {
   team: [1, 4],
 };
 
-const field =
-  "rounded-md border border-line bg-bg px-2.5 py-1.5 text-[12.5px] outline-none " +
-  "transition-colors focus:border-accent/60";
+const modeOrder: RunMode[] = ["run", "team", "fanout"];
 
 export function Composer({
   disabled,
@@ -49,9 +51,12 @@ export function Composer({
   const [n, setN] = useState(2);
   const [workspace, setWorkspace] = useState(draft?.workspace ?? "");
   const [busy, setBusy] = useState(false);
+  const [attachments, setAttachments] = useState<File[]>([]);
+  const [uploadError, setUploadError] = useState("");
   const [selected, setSelected] = useState<string[]>(draft?.files ?? []);
   const [picker,setPicker] = useState<string | null>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const settings = useRef<HTMLDialogElement>(null);
   function changeSelection(next: string[]) {
     let text = task;
     for (const path of selected.filter(name => !next.includes(name))) {
@@ -92,17 +97,20 @@ export function Composer({
   }
 
   const limit = MODE_LIMITS[mode];
+  const ready = Boolean(task.trim() || attachments.length);
 
-  return (
-    <form
-      className="space-y-2 border-t border-line bg-panel/50 px-5 py-3"
+  return (<>
+    <form className="chat-composer"
       onSubmit={async (event) => {
         event.preventDefault();
-        if (!task.trim() || busy) return;
+        if (!ready || busy || event.currentTarget.querySelector("dialog[open]")) return;
         setBusy(true);
+        setUploadError("");
         try {
+          const ids = await uploadAttachments(workspace, attachments);
           const created = await onCreate({
-            task: task.trim(),
+            task: task.trim() || "请分析附件。",
+            attachment_ids: ids,
             workspace: workspace.trim() || null,
             mode,
             n: limit ? n : null,
@@ -111,7 +119,10 @@ export function Composer({
           if (created) {
             setTask("");
             setSelected([]);
+            setAttachments([]);
           }
+        } catch (error) {
+          setUploadError(error instanceof Error ? error.message : String(error));
         } finally {
           setBusy(false);
         }
@@ -124,55 +135,48 @@ export function Composer({
         </span>)}</div>}
       {picker !== null && <FilePicker workspace={workspace} selected={selected} setSelected={changeSelection}
         initialPath={picker} close={()=>setPicker(null)}/>}
-      <TaskField area={areaRef} value={task} onChange={setTask} workspace={workspace}
+      <AttachmentChips files={attachments} busy={busy}
+        remove={index => setAttachments(files => files.filter((_, i) => i !== index))}/>
+      <TaskField area={areaRef} value={task} onChange={setTask} workspace={workspace} busy={busy}
         mentions={mode !== "fanout" && selected.length < 24}
         onFile={file => setSelected(names => names.includes(file) ? names : [...names, file])}
-        className={`${field} w-full resize-y leading-relaxed placeholder:text-dim/60`}
+        className="chat-input"
       />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label="运行模式"
-          value={mode}
-          onChange={(event) => setMode(event.target.value as RunMode)}
-          className={`${field} shrink-0`}
-        >
-          <option value="run">run · 干活</option>
-          <option value="fanout">fanout · 文档级并发评审</option>
-          <option value="team">team · 子图 worker 并发调研</option>
-        </select>
-
-        {limit && (
-          <input
-            type="number"
-            aria-label="并发路数"
-            value={n}
-            min={limit[0]}
-            max={limit[1]}
-            onChange={(event) => setN(Number(event.target.value))}
-            title="并发路数"
-            className={`${field} tnum w-[68px] shrink-0`}
-          />
-        )}
-
-        {/* 窄屏把 workspace 换到第二行，否则这个输入框会被挤成一条缝 */}
-        <input
-          aria-label="工作区路径" autoComplete="off" spellCheck={false}
-          value={workspace}
-          onChange={(event) => {setWorkspace(event.target.value);changeSelection([]);}}
-          placeholder="workspace（相对仓库根，留空 = 根目录）"
-          className={`${field} min-w-0 flex-1 basis-full placeholder:text-dim/60 sm:basis-0`}
-        />
-
-        {mode !== "fanout" && <button type="button" className={field} onClick={()=>setPicker("")}>选文件</button>}
-        <button
-          type="submit"
-          disabled={busy}
-          className="ml-auto shrink-0 rounded-md bg-accent px-4 py-1.5 text-[12.5px] font-medium text-on-accent shadow-[0_0_18px_color-mix(in_srgb,var(--color-accent)_28%,transparent)] transition-all hover:brightness-110 disabled:opacity-50 sm:ml-0"
-        >
-          {busy ? "发起中…" : "发起"}
+      {uploadError && <p className="chat-error" role="alert">{uploadError}</p>}
+      <div className="chat-toolbar">
+        <ChatMaterialsBar key={workspace} workspace={workspace} files={attachments} change={setAttachments}
+          disabled={busy} showLibrary={mode === "run"}/>
+        {mode !== "fanout" && <button type="button" className="chat-action" aria-label="选择工作区文件" title="选择工作区文件"
+          disabled={busy} onClick={()=>setPicker("")}><ChatIcon name="folder"/><span>工作区文件</span></button>}
+        <button type="button" className="chat-mode" disabled={busy} aria-haspopup="dialog" aria-label={"对话设置，"+modes[mode].label}
+          title={"对话设置 · "+(workspace || "仓库根目录")} onClick={() => settings.current?.showModal()}>
+          {modes[mode].label}<ChatIcon name="down"/>
         </button>
+        <SendButton ready={ready} busy={busy}/>
       </div>
     </form>
-  );
+    <dialog ref={settings} className="chat-settings" aria-label="对话设置">
+      <form method="dialog">
+        <h2>对话设置</h2>
+        <fieldset className="mode-options"><legend>运行模式</legend>
+          {modeOrder.map(next => <label key={next}>
+            <input type="radio" name="mode" value={next} checked={mode === next} onChange={() => {
+              setMode(next);
+              const range = MODE_LIMITS[next];
+              if (range) setN(Math.min(n, range[1]));
+              setUploadError("");
+            }}/>
+            <span><strong>{modes[next].label}</strong><small>{modes[next].help}</small></span>
+          </label>)}
+        </fieldset>
+        {limit && <label>{mode === "team" ? "最多几位调研成员" : "最多几个评审角度"}<select value={n} onChange={e => setN(Number(e.target.value))}>
+          {Array.from({length:limit[1]}, (_, i) => <option key={i+1}>{i+1}</option>)}
+        </select></label>}
+        <label>工作区路径<input name="workspace" autoComplete="off" spellCheck={false} value={workspace}
+          placeholder="留空使用仓库根目录" onChange={e => {setWorkspace(e.target.value);changeSelection([]);setAttachments([]);setUploadError("");}}/></label>
+        <button type="submit">完成</button>
+      </form>
+    </dialog>
+  </>);
 }

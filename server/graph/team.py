@@ -33,11 +33,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Annotated, Any, TypedDict
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send
 
 from server.graph.build import build_agent
+from server.chat_materials import RunUploads
+from server.graph.model_input import UPLOAD_GUIDANCE, ask_role
 from server.obs import NullLogger
 from server.stream.translate import Translator
 from server.tools.fs import build_fs_tools
@@ -84,6 +86,9 @@ class _MeasuredModel:
     def bind_tools(self, tools):
         bound = self.model.bind_tools(tools) if hasattr(self.model, "bind_tools") else self.model
         return _MeasuredModel(bound, self.usage)
+
+    def bind(self, **kwargs):
+        return _MeasuredModel(self.model.bind(**kwargs), self.usage)
 
     async def ainvoke(self, messages):
         reply = await self.model.ainvoke(messages)
@@ -200,6 +205,7 @@ def build_team_agent(
     max_rounds: int = 2,
     max_worker_steps: int = 8,
     selected_files: tuple[str, ...] = (),
+    uploads: RunUploads | None = None,
     checkpointer: Any | None = None,
     usage: TeamUsage | dict[str, int] | None = None,
 ) -> Any:
@@ -220,9 +226,7 @@ def build_team_agent(
         )
 
     async def _ask(system: str, human: str, *, step: str, round_no: int) -> str:
-        messages = [SystemMessage(content=system), HumanMessage(content=human)]
-        logger.log("llm.request", step=step, round=round_no, messages=[m.model_dump() for m in messages])
-        reply = await model.ainvoke(messages)
+        reply = await ask_role(model, logger, system, human, uploads, step=step, round=round_no)
         text = str(getattr(reply, "content", reply) or "")
         logger.log("llm.response", step=step, message=text)
         return text
@@ -231,10 +235,14 @@ def build_team_agent(
     # 这里原本传的是 build_fs_tools(workspace)（含 write_file / edit_file），
     # 和 prompt 里"你不能写文件"、文档里"只读"都是矛盾的——子图没有审批闸门，
     # 模型一旦决定写就直接写了。用 readonly=True 把这条边界落到代码上。
+    worker_prompt = WORKER_SYSTEM_PROMPT.replace("{max_steps}", str(max_worker_steps))
+    if uploads:
+        worker_prompt += "\n" + UPLOAD_GUIDANCE + "附件足以回答分工时可直接给出依据。"
     worker_graph = build_agent(
         model=model,
         tools=build_fs_tools(workspace, readonly=True, selected_files=selected_files),
-        system_prompt=WORKER_SYSTEM_PROMPT.replace("{max_steps}", str(max_worker_steps)),
+        system_prompt=worker_prompt,
+        image_loader=uploads.load_images if uploads else None,
         checkpointer=None,
         logger=logger,
     )
@@ -242,8 +250,9 @@ def build_team_agent(
     async def worker(payload: dict) -> dict:
         """一个 worker = 跑一次子图。这里拿到的是 Send 传进来的 payload。"""
         start = time.perf_counter()
+        brief = payload["brief"] + worker_materials
         inputs = {
-            "messages": [HumanMessage(content=payload["brief"] + worker_materials)],
+            "messages": [uploads.message(brief) if uploads else HumanMessage(content=brief)],
             "workspace": workspace,
             "budget": {
                 "max_steps": max_worker_steps,

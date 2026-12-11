@@ -151,6 +151,8 @@ def summarise(path: Path) -> dict[str, Any]:
         "task": started.get("task"),
         "model": started.get("model"),
         **({"has_workspace_files": True} if started.get("selected_files") else {}),
+        **({"studio_session": True} if Path(started.get("workspace") or ".").parent.name == ".studio-work" else {}),
+        **({"has_workspace_files": True, "private_materials": True} if path.with_suffix(".private").is_file() else {}),
         "workspace": started.get("workspace"),
         # 新格式 seq 连续，最后一条就是总数；老格式没有 seq，数行数兜底
         "events": int(last.get("seq") or 0) if (last and last.get("seq")) else _count_lines(path),

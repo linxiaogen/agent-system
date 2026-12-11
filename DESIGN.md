@@ -1,7 +1,6 @@
 # Agent 系统设计方案 v2（LangGraph 版）
 
-> 状态：**M0–M6 已实现**（2026-12）。范围与偏差见 §11 的「状态」列和 §14。
-> 前一版（自研内核）见 git 历史 / 第 2 节说明
+> [项目首页](README.md) 提供安装步骤与演示入口。本文保留 M0–M6 的设计决策；当前执行链路见 §4，三种模式见 §5.4，工作台证据、检索和记忆见 §8.1–8.2。
 
 ---
 
@@ -16,7 +15,7 @@
 
 设计原则由此确定：**凡是脱离 LangGraph 也能做的部分，做成薄外壳；凡是 LangGraph 的核心概念，就按它的原生方式写，不绕开。**
 
-非目标（v1）：多租户、高可用、RAG 检索、MCP 生态、移动端。
+最初的 M0–M6 将检索排在范围之外。后续作品版本实现了打砖块手册检索和普通对话的工作区知识库（§8.2）。多租户和高可用仍在项目范围之外。
 
 ---
 
@@ -40,50 +39,32 @@
 | 编排 | **langgraph ≥1.0,<2** | 状态图 + 持久化 + 人机交互 |
 | 持久化 | langgraph-checkpoint-sqlite（AsyncSqliteSaver） | 图状态快照，按 thread 组织 |
 | Web | FastAPI + uvicorn | SSE |
-| 事件库 | SQLite (WAL) | 展示用事件流 + run 元数据 |
+| 运行日志 | 每次运行一个 JSONL 文件 | CLI 写事件，Web 读取并通过 SSE 回放 |
 | 前端 | Vite + React + TS + Tailwind | 已实现（`web/`），产物由 FastAPI 托管 |
 | 流式 | SSE | 断线重连（自己实现指数退避）+ `seq` 去重 |
 | LLM | LangChain 的 Chat 模型封装（OpenAI 兼容） | 换模型只改环境变量 |
 | 部署 | Docker 多阶段 + Caddy | Node 构建前端 → Python 运行时 |
 
 版本锁定情况：**前端有 `web/package-lock.json`**（`npm ci` 可复现），
-**Python 侧仍没有 lockfile**（`pyproject.toml` 是范围约束），见 §14.2。
+Python 的依赖范围见 [pyproject.toml](pyproject.toml)。
 
 ---
 
 ## 4. 架构
 
-```
-┌──── 浏览器 ────┐        ┌──── CLI ────┐
-│ 时间线/审批/diff│        │ 同一套事件流 │
-└───────┬────────┘        └──────┬──────┘
-        │ SSE / POST              │ 直接调同一个 service
-┌───────▼─────────────────────────▼─────────────────────────────┐
-│  FastAPI：/api/runs …                                          │
-│      │                                                         │
-│  RunService ── graph.astream(...) ──► 事件翻译层 ──► EventStore │
-│      │                    │                        │           │
-│      │            ┌───────▼────────┐               │           │
-│      │            │ LangGraph 图    │               │           │
-│      │            │ agent ⇄ tools  │               │           │
-│      │            │ human_gate     │               │           │
-│      │            └───────┬────────┘               │           │
-│      │                    │ checkpointer            │           │
-│      │            ┌───────▼────────┐        ┌──────▼────────┐  │
-│      └────────────│ SQLite: 快照    │        │ SQLite: 事件   │  │
-│                   │ (图状态，真相)   │        │ (展示，派生)   │  │
-│                   └────────────────┘        └───────────────┘  │
-└────────────────────────────────────────────────────────────────┘
+```text
+浏览器 → FastAPI → CLI 子进程 ─┐
+终端 ────────────→ CLI ──────┴→ LangGraph → 模型与工具
+                                 ├→ SQLite 快照 → 恢复、追问、时间旅行
+                                 └→ 领域事件 → JSONL → FastAPI / SSE → 浏览器
 ```
 
-**两层持久化，职责必须分清**（这是最容易搞混的地方）：
-
-| | 存什么 | 谁是真相 | 用来做什么 |
-|---|---|---|---|
-| checkpointer | 每个 super-step 的图状态快照，按 thread_id + checkpoint_id | **图状态的真相** | 恢复、时间旅行、HITL |
-| EventStore | 我要给 UI 看的领域事件 | **展示的真相** | 刷新接上、审计、回放 |
-
-不要试图只用一个：checkpoint 是"状态快照"，不是你想要的"发生了什么"的叙事流。
+| 要回答的问题 | 数据来源 |
+|---|---|
+| 从哪一步继续执行 | SQLite checkpointer 按 thread 和 checkpoint 保存图状态。普通对话追问复用同一 thread。 |
+| 当时发生了什么 | 每次运行的事件写入 `data/logs/<run_id>.jsonl`。Web 根据事件序号重放时间线、工具结果、审批和差异。 |
+| 普通对话这一轮看到了什么 | 按工作区从 SQLite 取附件、检索片段和启用的约定，本轮来源记录在 `chat.materials` 事件里。 |
+| 打砖块修复是否通过 | Studio 为运行创建独立副本，在指定的代码版本上用 Node.js 验收。作品页也能直接读取已导出的精选数据。 |
 
 ---
 
@@ -231,7 +212,7 @@ findings = sorted(state.get("findings") or [], key=lambda item: item.get("index"
 
 `context` 是 `workspace_context()` 一次性烘好的《工作区材料》：文件树（前 60 条）
 + README / DESIGN / pyproject 各截一段，总预算 4000 字符，**每块单独截断**。
-所以 worker 看不到源码——它没有工具，这是 M3 的刻意边界（§14.1）。
+上传附件时，planner、各 worker 和汇总节点也会收到正文或图片。worker 没有列目录、读文件或执行命令的工具。
 
 ### 5.3 团队（M4，`server/graph/team.py`）
 
@@ -274,7 +255,9 @@ worker 的过程当成人机对话，甚至把子图的结束当整条 run 结�
 
 ### 5.4 三种模式怎么选、怎么触发
 
-CLI 是**子命令**，没有 `--mode` 参数：
+工作台的「普通对话」「团队调研」「材料评审」分别对应 `run`、`team`、`fanout`。三种模式都接受本次上传的附件。普通对话和团队调研还能指定要读的工作区文件；工作区知识库、逐轮载入启用的记忆以及对话追问用于普通对话。
+
+CLI 分别使用以下子命令：
 
 ```powershell
 agent run    "任务" -w .                      # 单 agent，能改代码
@@ -301,14 +284,11 @@ Web 是请求体里的 `mode` 字段（`POST /api/runs`）：
 | `fanout` | 发 `run.failed`，整张图结束 | **不会**：worker 无工具、无 gate | 只能整条重来（新 run，或 Web 上的「重试」） |
 | `team` | 同上；但撞 `max_rounds` 是**正常收尾**（结论标 `stopped`），不是失败 | **不会**：worker 只有只读工具 | 同上 |
 
-所以「fanout 分支里的审批怎么归并」这个问题不成立：**fanout / team 里根本没有审批节点**，
-审批只发生在 `run` 模式的 `gate` 上。这是刻意的——在子图里弹审批，要解决
-「哪个 worker 在等」和「批准后怎么回到那个 worker」两张状态表的同步，
-换来的收益很小。要执行类动作，就用 `run`（§14.2 记了这笔）。
+通用工作台中，执行命令前的审批走 `run` 的 gate。打砖块的「派单给 worker」是 Studio 独立的入口，派单时审批一次，拒绝就结束；批准后 worker 的写权限仅覆盖本次副本的 `game.js`。实现见 [Studio 派单图](server/studio/dispatch.py)。
 
 ---
 
-## 6. 事件协议与 API（与 v1 相同，保持）
+## 6. 事件协议与常用 API
 
 ```python
 class Event(BaseModel):
@@ -324,7 +304,8 @@ class Event(BaseModel):
 | `approval.requested` / `approval.resolved` | 对应 interrupt / Command(resume) |
 | `ask.requested` / `ask.resolved` | 同审批，语义是反问 |
 | `artifact.created` | diff / file |
-| `run.status` / `error` | 状态迁移 |
+| `run.paused` / `run.finished` / `run.failed` | 暂停、完成、失败 |
+| `chat.materials` / `context.selected` | 该轮使用的资料与记忆 / 模型请求的上下文选择记录 |
 
 | Method | Path | 现状 |
 |---|---|---|
@@ -353,6 +334,8 @@ agent-system/
 │  └─ render.py                   # 事件 → 终端渲染（不认识 LangGraph）
 ├─ server/
 │  ├─ events.py                   # Event(seq) + EventBus + JSONL sink + 密钥脱敏
+│  ├─ chat_materials.py           # 工作区资料与检索、附件、逐轮记忆
+│  ├─ studio/                     # 打砖块副本、派单、规则与回归用例
 │  ├─ obs.py                      # 消息序列化 + NullLogger
 │  ├─ graph/
 │  │  ├─ state.py                 # AgentState + reducers
@@ -371,7 +354,8 @@ agent-system/
 │     ├─ runner.py                # 把 run 变成子进程
 │     ├─ auth.py                  # 单口令 + HMAC cookie + 限流
 │     └─ static/index.html        # 单页前端
-├─ tests/                         # 96 个测试
+├─ web/src/                       # 通用工作台与打砖块作品页
+├─ tests/                         # 图、API、资料、证据与 Studio 验收
 └─ data/                          # agent.db + logs/ + weblogs/（gitignore）
 ```
 
@@ -379,7 +363,7 @@ agent-system/
 Web 通过 spawn `python -m cli.main ...` 复用它。这样少一层封装、进程天然隔离，
 代价是 Web 只能轮询日志文件而不是进程内拿事件。
 
-**关键：`stream/translate.py` 是唯一同时懂 LangGraph 和我的事件的地方**，其他模块都不 import langgraph。这不是防框架，是为了 UI 可独立测试。
+`stream/translate.py` 将图的流式输出转换成领域事件。前端只消费事件协议，可以用固定的事件序列测试展示逻辑。
 
 ---
 
@@ -421,8 +405,7 @@ finished / failed），UI 一律用它（`liveStatus`）。同理，收到 `run.
 - 事件协议在 `web/src/types.ts` 里是**判别式联合**（discriminated union），字段写错
   编译期就报错。写这个类型时当场发现 `api.history` 的返回结构我是凭记忆写的
   （写成 `next`，实际是 `checkpoint_id` / `results`）
-- `blocks.ts` 是纯函数，配了 21 条 vitest 用例（`npm test`；连同 `groupRuns.ts`、
-  Markdown 解析一共 39 条）
+- `blocks.ts` 将事件折叠成时间线。Vitest 还覆盖 Markdown、运行分组、证据引用、团队视图、对照与上下文检查器。
 
 ---
 
@@ -434,15 +417,25 @@ finished / failed），UI 一律用它（`liveStatus`）。同理，收到 `run.
 
 运行对照保留两侧的初始任务、追加指令和各自的执行证据。活动时长按各次执行区间相加。新 Team 记录累计 supervisor 和所有 worker 的模型调用用量；任一调用缺报或历史数据不足时，界面将总用量显示为未知。
 
+### 8.2 两个入口如何使用材料
+
+| 输入 | 何时读取 | 回放怎么核对 |
+|---|---|---|
+| 普通对话的知识库 | 文档显式入库后按工作区分段保存。每次提问通过 SQLite FTS5 检索最多 4 段，连同当前启用的约定放入本轮输入。 | `chat.materials` 保存来源、行号和片段，点击回答中的「资料原文」查看当时引用。 |
+| 直接上传的附件 | 三种模式都能接收。文本取正文，图片在调用模型前从工作区附件还原；团队调研和材料评审的分工、执行、汇总均可用。 | 时间线记录本轮附件。图片在快照中保留引用，展示和回放不需要将原图编码写入日志。 |
+| 打砖块规则与项目记忆 | Studio 新会话冻结规则和当时启用的项目约定。提问时模型检索这份手册，自行选择引用。 | 「规则依据」区分检索命中与实际引用；「项目记忆」可核对会话载入的约定。 |
+
+单 Agent 图在模型请求前估算输入，超过窗口扣除输出预留后的预算时，尝试用摘要替换可压缩的旧工具结果。最近的关键读取、错误和当前工具交互有保护，原始消息仍在快照中。分工或汇总请求携带的附件与任务超出输入预算时，会提示缩短材料。默认值见 [.env.example](.env.example)，具体选择逻辑见 [上下文压缩](server/graph/context.py) 和 [模型输入](server/graph/model_input.py)。
+
 ## 9. 安全
 
 | 层 | v1 做法 |
 |---|---|
-| 访问 | 单口令 → 签名 cookie，全 API 校验 + 限流 |
-| 文件 | 每 run 独立 workspace，canonicalize 后必须在其下 |
+| 访问 | 单口令登录并签发 cookie。写接口、私有材料回放和输入检查器校验登录态。 |
+| 文件 | Web 选择的工作区须在配置的根目录下；打砖块现场修复另建副本。 |
 | 命令 | 允许，但超时 120s、输出截断 32KB、容器内非 root |
-| 审批 | 写 workspace 外 / 装包 / 访问网络 / 批量删除 → `interrupt()` 挂起 |
-| 预算 | 每 run token 上限、时长上限、并发上限 |
+| 审批 | 文件工具拒绝越界路径；通用命令工具遇到策略匹配的操作时通过 `interrupt()` 等待批准。 |
+| 预算 | 图限制步数和累计 token，用输入窗口约束单次请求；Web 限制并发子进程数。 |
 | 隔离 | **进程级，不是 VM 级**；公开演示再加一层容器 |
 
 ---
@@ -502,7 +495,7 @@ finished / failed），UI 一律用它（`liveStatus`）。同理，收到 `run.
 
 ---
 
-## 13. 待确认
+## 13. 最初的设计问题（立项记录）
 
 1. 默认「代码/工程 agent」，同意？（换方向要改工具集和 UI 重心）
 2. 公网演示权限：默认「可执行命令 + 独立 workspace + 危险操作审批」
@@ -515,8 +508,7 @@ finished / failed），UI 一律用它（`liveStatus`）。同理，收到 `run.
 
 ## 14. 实现偏差与已知限制（2026-12 记）
 
-实现过程中改掉/简化了原设计的地方，以及**明确没做到**的部分。这一节比前 13 节更可信，
-因为它写的是跑过的东西。
+这里记录原设计与实现的差异，以及各里程碑当时采用的验收方式。
 
 ### 14.1 与原设计不同
 
@@ -537,17 +529,10 @@ finished / failed），UI 一律用它（`liveStatus`）。同理，收到 `run.
    `rm -f` 被拦后，模型改用 `python -c "os.remove(...)"` 删同样的文件。已补规则，
    但这是打地鼠；真正隔离要靠容器（§9 最后一行说的就是这个）。
 3. **没有用户体系**：单口令 + 签名 cookie，改口令 = 所有会话失效；没有按用户权限。
-4. **前端测试只覆盖纯逻辑**：`blocks.ts`（事件 → 时间线）21 条、`groupRuns.ts`
-   （分组 / 过滤）10 条、Markdown 解析 8 条，共 39 条 vitest 用例，
-   `tsc --noEmit` 兜类型，Python 侧还有「index.html 引用的 js/css 必须能取到」
-   兜白屏；但组件行为、DOM 交互、SSE 重连退避都还没有测试（要接
-   `@testing-library/react` + `jsdom`）。
+4. **前端自动化覆盖范围**：Vitest 验证事件处理和部分组件渲染，TypeScript 检查类型。涉及上传控件、浏览器焦点和实时重连的完整交互仍需要浏览器验证。
 5. **EventStore / 回放游标**：SSE 的重连靠自己重放 + `seq` 去重，没有独立的事件库，
    所以「跨 run 检索事件」做不到。
-6. **审批只在 `run` 模式里**：`fanout` 的 worker 是叶子节点（没有工具），`team` 的
-   worker 只有只读工具，所以这两条路径上根本没有 gate。要执行类动作就用 `run`
-   （差别见 §5.5）——在子图里弹审批要同步「哪个 worker 在等」和「批准后回到哪个
-   worker」，收益抵不上复杂度。
+6. **通用团队调研的成员是只读的**。案例中的写权限来自 Studio 派单图，范围由副本和文件名约束，见 §5.5。
 
 ### 14.3 验收是怎么做的
 
@@ -559,7 +544,7 @@ finished / failed），UI 一律用它（`liveStatus`）。同理，收到 `run.
 | M3 | 3 路并发各 0.25s，总墙钟 < 0.6s；`worker.result` 到达顺序乱序 = 并发证据 |
 | M4 | 2 个 worker 子图各 3 步、5-6 次工具调用，评审一次通过 |
 | M5 | `agent history` 列快照；`agent replay --step 5` 后历史从 9 个涨到 13 个（新分支） |
-| M6 | 浏览器里登录 → 发起 run → 看流式输出；审批卡片上点批准；`agent demo` 回归 |
+| M6 | 浏览器里登录 → 发起 run → 看流式输出；审批卡片上点批准；通过 CLI 演示脚本回归 |
 
 ### 14.4 前端为什么先做了一版，又重写了
 

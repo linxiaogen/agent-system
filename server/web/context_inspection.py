@@ -50,9 +50,7 @@ def _original_outputs(results, request, mode):
     return outputs
 
 
-def _message_rows(messages, report, outputs):
-    # Artifacts and response_metadata are local bookkeeping. Only show the message
-    # content and tool calls as model input, with any recorded path as provenance.
+def _message_forms(messages, report):
     ids = Counter(m.get("tool_call_id") for m in messages if isinstance(m, dict)
                   and isinstance(m.get("tool_call_id"), str))
     changes = report.get("changes") if report and report.get("messages") == len(messages) else None
@@ -60,21 +58,32 @@ def _message_rows(messages, report, outputs):
     if isinstance(changes, list) and all(isinstance(c, dict) and isinstance(c.get("call_id"), str)
                                          for c in changes):
         changed = {c["call_id"] for c in changes}
+    for message in messages:
+        if changed is None or not isinstance(message, dict):
+            yield "unknown"
+        elif not changed or (message.get("type") or message.get("role")) != "tool":
+            yield "original"
+        else:
+            call_id = message.get("tool_call_id")
+            if not isinstance(call_id, str) or ids[call_id] != 1:
+                yield "unknown"
+            else:
+                yield "compressed" if call_id in changed else "original"
+
+
+def _message_rows(messages, report, outputs):
+    # Artifacts and response_metadata are local bookkeeping. Only show the message
+    # content and tool calls as model input, with any recorded path as provenance.
     calls_by_id = {}
     result = []
-    for message in messages:
+    for message, form in zip(messages, _message_forms(messages, report)):
         if not isinstance(message, dict):
             result.append({"role": "unknown", "content": message, "form": "unknown"})
             continue
         role = message.get("type") or message.get("role") or "unknown"
         name = message.get("name")
         call_id = message.get("tool_call_id")
-        item = {"role": role, "name": name, "content": message.get("content"), "form": "unknown"}
-        if changed is not None:
-            if role != "tool" or not changed:
-                item["form"] = "original"
-            elif isinstance(call_id, str) and ids[call_id] == 1:
-                item["form"] = "compressed" if call_id in changed else "original"
+        item = {"role": role, "name": name, "content": message.get("content"), "form": form}
         if role in ("ai", "assistant"):
             calls = message.get("tool_calls")
             if isinstance(calls, list):
@@ -127,9 +136,14 @@ def project(events, selected_seq: int | None = None) -> dict[str, Any]:
         if kind in ("tool.result", "worker.tool.result"):
             results.append(row)
         if kind == "llm.request":
+            mode = header.get("mode", "run") if header else None
+            report = _selection(row, selections, mode)
+            messages = data.get("messages")
             calls.append({
                 "seq": seq, "step": data.get("step"), "worker": data.get("worker"),
-                "round": data.get("round"), "mode": header.get("mode", "run") if header else None,
+                "round": data.get("round"), "mode": mode,
+                "has_compressed": bool(report and report.get("changes") and isinstance(messages, list)
+                                       and "compressed" in _message_forms(messages, report)),
             })
             if selected_seq is None or selected_seq == seq:
                 target = row
@@ -151,7 +165,8 @@ def project(events, selected_seq: int | None = None) -> dict[str, Any]:
             "selection": {k: report[k] for k in ("estimate_before", "estimate_after", "limit")
                           if k in report} if report else None,
         }
-    return {"model": target_header.get("model"), "calls": calls, "selected": selected}
+    model = target["data"].get("model") if target else None
+    return {"model": model or target_header.get("model"), "calls": calls, "selected": selected}
 
 
 @router.get("/{run_id}/context")

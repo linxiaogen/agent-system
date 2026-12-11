@@ -1,14 +1,35 @@
 .team-investigation {
   box-sizing: border-box;
   display: grid;
-  gap: 20px;
+  gap: 22px;
   max-width: 1120px;
   min-width: 0;
   margin-inline: auto;
-  padding: 16px 20px;
+  padding: 4px clamp(2px, 1.5vw, 16px) 24px;
   color: var(--color-text);
   overflow-wrap: anywhere;
 }
+
+.team-intro h2 {
+  font-size: clamp(19px, 1.7vw, 25px);
+  line-height: 1.45;
+  font-weight: 650;
+  color: var(--color-heading);
+  text-wrap: balance;
+}
+.team-run-id { margin-top: 6px; color: var(--color-dim); font-size: 12px; }
+.team-run-id summary, .team-tools > summary { width: fit-content; cursor: pointer; padding-block: 4px; }
+.team-run-id summary:hover, .team-tools > summary:hover { color: var(--color-heading); }
+.team-summary {
+  padding: 14px clamp(14px, 2vw, 24px) 16px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: var(--color-panel);
+}
+.team-summary .md { font-size: 16px; color: var(--color-heading); }
+.team-summary .cited-line + .cited-line { margin-top: 12px; }
+.team-round > h3 { display: flex; align-items: center; gap: 12px; }
+.team-round > h3::after { content: ""; height: 1px; flex: 1; background: var(--color-line); }
 
 .team-investigation :is(.team-round, .team-summary, .team-member, .team-tool) {
   min-width: 0;
@@ -65,6 +86,7 @@
 .team-investigation :is(.team-finding, .team-tools) {
   margin-block-start: 12px;
 }
+.team-tools > summary { font-size: 12px; color: var(--color-dim); }
 
 .team-investigation h5 {
   margin-block-end: 4px;
@@ -92,19 +114,6 @@
 
 .team-investigation .team-tool summary:hover {
   background: var(--color-panel2);
-}
-
-.team-investigation .team-claim a {
-  display: inline-block;
-  margin-inline-end: 8px;
-  color: var(--color-accent);
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.team-investigation .team-claim small {
-  color: var(--color-warn);
 }
 
 .team-investigation .team-tool-body pre span:target {
@@ -135,7 +144,7 @@
 }
 
 .team-investigation .team-tool summary code {
-  color: var(--color-accent);
+  color: var(--color-dim);
   font-size: 12px;
 }
 
@@ -168,16 +177,18 @@
 }
 
 .team-investigation .team-review {
-  margin-block-start: 10px;
-  padding: 8px 12px;
-  border-inline-start: 2px solid var(--color-line);
-  background: var(--color-panel2);
+  margin-block: 10px 12px;
+  padding: 4px 12px;
+  border-inline-start: 3px solid var(--color-line);
 }
+.team-review[data-verdict="revise"] { border-inline-start-color: var(--color-warn); }
+.team-review[data-verdict="accept"] { border-inline-start-color: var(--color-ok); }
+.team-review .team-feedback .md { font-size: 15px; }
 
 .team-investigation .team-feedback { flex-basis: 100%; }
-.team-investigation .team-review strong { font-weight: 550; }
+.team-investigation .team-review strong { color: var(--color-dim); font-size: 12px; font-weight: 400; }
 
 @media (max-width: 640px) {
-  .team-investigation { padding: 12px; }
+  .team-investigation { padding: 0 4px 16px; gap: 16px; }
   .team-investigation .team-member { padding: 10px; }
 }

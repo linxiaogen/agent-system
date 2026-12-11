@@ -163,6 +163,7 @@ def start_run(
     mode: str = "run",
     n: int | None = None,
     selected_files: list[str] | None = None,
+    attachment_ids: list[str] | None = None,
 ) -> Handle:
     """按模式拼 argv。任务文本作为单个参数传入，不会变成 shell 注入。"""
     if mode not in MODE_LIMITS:
@@ -171,6 +172,8 @@ def start_run(
     argv = [sys.executable, "-m", "cli.main", mode, task, "-w", str(workspace)]
     for name in selected_files or []:
         argv.append(f"--file={name}")
+    for key in attachment_ids or []:
+        argv.append(f"--attachment={key}")
     if MODE_LIMITS[mode] is not None:
         argv += ["-n", str(n or MODE_DEFAULT_N.get(mode, 2))]
     argv += ["--run-id", run_id]
@@ -194,13 +197,14 @@ def resume_run(
     return _spawn(run_id, argv, "resume")
 
 
-def start_chat(run_id: str, text: str) -> Handle:
+def start_chat(run_id: str, text: str, attachment_ids: list[str] | None = None) -> Handle:
     """在已有 run 的上下文里接着说一句。
 
     复用同一个 thread 的 checkpoint，所以历史、预算、workspace 都接着用——
     这不是"新 run"，日志也追加到同一个 jsonl。
     """
     argv = [sys.executable, "-m", "cli.main", "chat", run_id, text]
+    argv.extend(f"--attachment={key}" for key in attachment_ids or [])
     return _spawn(run_id, argv, "chat")
 
 

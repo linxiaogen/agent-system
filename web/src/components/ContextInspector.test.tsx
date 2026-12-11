@@ -39,8 +39,9 @@ describe("上下文检查器", () => {
     expect(html).toContain("模型输入");
     expect(html.indexOf("用户请求</strong>")).toBeLessThan(html.indexOf("助手消息"));
     expect(html.indexOf("助手消息")).toBeLessThan(html.indexOf("读文件输出"));
-    for (const part of ["未压缩", "已压缩", "查看压缩前", "压缩后的内容", "tool-1", "a.py"])
+    for (const part of ["已压缩", "查看压缩前后", "900", "300", "压缩前 · 工具原文", "压缩后 · 模型输入", "压缩后的内容", "tool-1", "a.py"])
       expect(html).toContain(part);
+    expect(html).not.toContain("未压缩");
     expect(html).toContain("&lt;script&gt;");
   });
 
@@ -54,5 +55,15 @@ describe("上下文检查器", () => {
     expect(html).toContain("项目记忆");
     expect(html).toContain("压缩状态未知");
     expect(html).not.toContain("未压缩");
+  });
+
+  it("已压缩但缺少原始回执时保留模型输入", () => {
+    const html = renderToStaticMarkup(<ContextSnapshot snapshot={{
+      seq: 12, requests: [], selected_files: [], selection: null,
+      messages: [{ role: "tool", form: "compressed", content: "模型看到的摘要" }],
+    }}/>);
+    expect(html).toContain("未记录可对应的原文");
+    expect(html).toContain("模型看到的摘要");
+    expect(html).not.toContain("估算输入");
   });
 });
