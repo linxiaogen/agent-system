@@ -246,6 +246,14 @@ def _emit_anomalies(translator: Translator, bus: EventBus) -> None:
 
 
 def _report(translator: Translator, sink: JsonlEventSink) -> None:
+    # 先记一行上下文水位（失败也不该影响收尾：趋势统计不值得让一次 run 报错）
+    try:
+        from evals.context_stats import record
+
+        record(sink.path, translator.bus.run_id)
+    except Exception:  # noqa: BLE001
+        pass
+
     console.print()
     if translator.final_text:
         console.print(Panel(translator.final_text, title="结论", border_style="green"))

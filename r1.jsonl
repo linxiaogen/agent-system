@@ -1,0 +1,4 @@
+{"run_id": "r1", "seq": 1, "ts": "2026-01-01T00:00:01+00:00", "type": "run.started", "data": {"mode": "run", "model": "m", "task": "t"}}
+{"run_id": "r1", "seq": 2, "ts": "2026-01-01T00:00:02+00:00", "type": "context.selected", "data": {"step": 1, "estimate_before": 9000, "estimate_after": 9000, "limit": 520192, "compact": false, "folded": 0}}
+{"run_id": "r1", "seq": 3, "ts": "2026-01-01T00:00:03+00:00", "type": "context.selected", "data": {"step": 2, "estimate_before": 4500, "estimate_after": 4500, "limit": 520192, "compact": false, "folded": 0}}
+{"run_id": "r1", "seq": 4, "ts": "2026-01-01T00:00:04+00:00", "type": "run.finished", "data": {"usage": {"total_tokens": 1234}}}
