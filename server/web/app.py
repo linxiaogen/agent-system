@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from threading import Lock
 from typing import Any, AsyncIterator
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -235,13 +236,13 @@ def api_session(request: Request) -> dict[str, Any]:
 
 
 @app.post("/api/studio/runs", dependencies=[Depends(auth.require)])
-def start_studio_run(project: ProjectName = DEFAULT_PROJECT) -> dict:
+def start_studio_run(project: ProjectName = DEFAULT_PROJECT, dispatch: bool = False) -> dict:
     import os
     import shutil
     if not os.getenv("LLM_API_KEY") or not shutil.which("node"):
         raise HTTPException(503, "实时修复需要配置模型并安装 Node.js。")
     run_id = new_run_id()
-    runner.start_studio(run_id, project)
+    runner.start_studio(run_id, project, dispatch=dispatch)
     return {"run_id": run_id}
 
 
@@ -396,6 +397,9 @@ def api_chat(run_id: str, body: ChatRequest) -> dict[str, Any]:
     return {"run_id": run_id, "pid": handle.pid}
 
 
+_resume_lock = Lock()
+
+
 @app.post("/api/runs/{run_id}/resume", dependencies=[Depends(auth.require)])
 def api_resume_run(run_id: str, body: ResumeRequest) -> dict[str, Any]:
     _checked(run_id)
@@ -408,9 +412,17 @@ def api_resume_run(run_id: str, body: ResumeRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="approve / deny / answer 必须且只能给一个")
 
     try:
-        handle = runner.resume_run(
-            run_id, approve=body.approve, deny=body.deny, answer=body.answer
-        )
+        with _resume_lock:
+            path = runstore.event_path(run_id)
+            started = runstore.first_event(path) or {}
+            if started.get("data", {}).get("breakout_dispatch"):
+                if body.answer is not None:
+                    raise HTTPException(400, "请选择批准或拒绝派单")
+                if runner.is_running(run_id) or runstore.summarise(path)["status"] != "waiting":
+                    raise HTTPException(409, "这次派单当前没有待处理的审批")
+            handle = runner.resume_run(
+                run_id, approve=body.approve, deny=body.deny, answer=body.answer
+            )
     except OSError as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=f"启动失败：{exc}") from exc
     return {"run_id": run_id, "pid": handle.pid}

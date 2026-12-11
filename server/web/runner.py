@@ -146,9 +146,11 @@ MODE_LIMITS: dict[str, tuple[int, int] | None] = {
 MODE_DEFAULT_N = {"fanout": 3, "team": 2}
 
 
-def start_studio(run_id: str, project: str = DEFAULT_PROJECT) -> Handle:
-    return _spawn(run_id, [sys.executable, "-m", "cli.main", "studio", "--run-id", run_id,
-                          f"--project={project}"], "studio")
+def start_studio(run_id: str, project: str = DEFAULT_PROJECT, *, dispatch: bool = False) -> Handle:
+    argv = [sys.executable, "-m", "cli.main", "studio", "--run-id", run_id, f"--project={project}"]
+    if dispatch:
+        argv.append("--dispatch")
+    return _spawn(run_id, argv, "studio")
 
 
 def start_run(

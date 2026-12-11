@@ -58,7 +58,13 @@
 }
 .studio-primary::before {content: "+"; margin-right: 8px; font: 18px/1 var(--mono)}
 .studio-primary:hover, .studio-followup button:hover {background: #323287}
-.studio-actions {flex-shrink: 0}
+.studio-actions {display: flex; flex-wrap: wrap; align-items: center; gap: 8px}
+.studio-secondary {border: 1px solid var(--edge); background: white; color: var(--ink); border-radius: 8px; padding: 10px 14px; font-size: 14px}
+.studio-secondary:hover {border-color: var(--accent); color: var(--accent)}
+.studio-dispatch {display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; background: white; border: 1px solid var(--edge); border-radius: 12px; padding: 16px 20px}
+.studio-dispatch p {margin: 4px 0}
+.studio-dispatch small {color: var(--muted)}
+.studio-dispatch .studio-primary::before {display: none}
 .studio-actions a {color: var(--accent); text-decoration: underline; text-underline-offset: 4px}
 .studio-workbench {
   display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(340px, 1fr);
@@ -217,7 +223,7 @@ body:has(.rule-drawer[open]) {overflow:hidden}
   .studio-heading>div:first-child {display: contents}
   .studio-heading h1 {font-size: clamp(24px,6.6vw,30px); align-self: center}
   .studio-heading p {grid-column: 1/-1; grid-row: 2; margin: 0; font-size: 13px}
-  .studio-actions {grid-column: 2; grid-row: 1}
+  .studio-heading .studio-actions {grid-column: 1/-1; grid-row: 3; margin-top: 6px}
   .studio-primary {font-size: 12px; padding: 7px 9px}.studio-primary::before {display: none}
   .studio-stage, .studio-timeline {padding: 12px; border-radius: 12px}
   .studio-section-title {margin-bottom: 8px}.studio-section-title h2 {font-size: 17px}

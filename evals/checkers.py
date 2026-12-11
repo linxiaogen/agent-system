@@ -142,6 +142,9 @@ def check_mode_consistency(events: list[dict[str, Any]]) -> list[Issue]:
     mode = (started.get("data") or {}).get("mode") or "run"
     types = {event.get("type") for event in events}
 
+    if mode == "team" and started.get("data", {}).get("breakout_dispatch"):
+        return check_dispatch(events)
+
     required = {
         "fanout": {"fanout.planned", "worker.result", "run.summary"},
         "team": {"team.planned", "team.worker", "team.review"},
@@ -154,6 +157,30 @@ def check_mode_consistency(events: list[dict[str, Any]]) -> list[Issue]:
     # 失败的 run 可能没走到后面，只警告
     level = "warn" if "run.failed" in types else "error"
     return [Issue(level, "mode", f"mode={mode} 缺少事件：{', '.join(missing)}")] if missing else []
+
+
+def check_dispatch(events: list[dict[str, Any]]) -> list[Issue]:
+    expected = ["approval.requested"]
+    actual = []
+    approved = False
+    for event in events:
+        kind = event["type"]
+        if kind in {"approval.requested", "approval.resolved", "team.planned", "team.worker"}:
+            actual.append(kind)
+        if kind == "approval.resolved":
+            status = event["data"].get("status")
+            if status not in {"approved", "denied"}:
+                return [Issue("error", "dispatch", "审批结果无效")]
+            approved = status == "approved"
+        if kind in {"worker.tool.call", "llm.request"} and not approved:
+            return [Issue("error", "dispatch", "审批通过前已启动 worker")]
+    if events[-1]["type"] != "run.paused":
+        expected.append("approval.resolved")
+        if approved:
+            expected.extend(["team.planned", "team.worker"])
+    if events[-1]["type"] == "run.failed":
+        expected = expected[:len(actual)]
+    return [] if actual == expected else [Issue("error", "dispatch", "派单步骤与审批结果不符")]
 
 
 def check_secrets(events: list[dict[str, Any]]) -> list[Issue]:

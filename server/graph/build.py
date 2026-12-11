@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from langchain_core.tools import BaseTool
@@ -58,7 +59,7 @@ def build_agent(
     builder.add_edge(START, "agent")
     builder.add_conditional_edges(
         "agent",
-        route_after_agent,
+        partial(route_after_agent, has_command=any(t.name == "run_command" for t in tools)),
         {"tools": "tools", "gate": "gate", END: END},
     )
     builder.add_edge("tools", "agent")

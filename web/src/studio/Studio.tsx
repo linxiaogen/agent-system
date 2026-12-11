@@ -80,7 +80,7 @@ function Evidence({ packet, step, tab }: { packet: Recording; step: Step; tab: T
     </div>;
   }
   if (tab === "tools") {
-    const tools = events.filter(s => s.kind === "tool.result");
+    const tools = events.filter(s => s.kind === "tool.result" || s.kind === "worker.tool.result");
     return tools.length ? <ul className="studio-tools">{tools.map(s => <li key={s.seq}><code>{s.tool}</code><span>{s.ok ? "调用成功" : "调用失败"} · #{s.seq}</span></li>)}</ul>
       : <p className="studio-empty">此版本尚无工具结果。</p>;
   }
@@ -170,13 +170,22 @@ export default function Studio() {
       setSelected(answer ? stepKey(answer) : null); setPlaying(false); setTab("rules");
     }
   }
-  async function start() {
+  async function start(dispatch = false) {
     if (!session?.authenticated) {setLogin(true); return;}
     setBusy(true); setError("");
     try {
-      const data = await request<{run_id:string}>(`/api/studio/runs?project=${encodeURIComponent(project)}`,"POST");
+      const data = await request<{run_id:string}>(`/api/studio/runs?project=${encodeURIComponent(project)}&dispatch=${dispatch}`,"POST");
       location.assign(`?studioRun=${encodeURIComponent(data.run_id)}${memoryOpen ? "&memory=1" : ""}`);
     } catch(e) {setError(String(e)); setBusy(false);}
+  }
+  async function decide(approve: boolean) {
+    if (!live || busy) return;
+    setBusy(true); setError("");
+    try {
+      await api.resume(live, approve ? {approve: true} : {deny: true});
+      setPacket(prev => prev ? {...prev, status: "running"} : null);
+    } catch (e) {setError(String(e));}
+    finally {setBusy(false); refresh(n => n+1);}
   }
   async function send() {
     if (!live || !text.trim() || busy) return;
@@ -201,20 +210,30 @@ export default function Studio() {
     </nav>
     <header className="studio-heading"><div><h1>打砖块<span> / </span>重复计分</h1>
       <p>同一块砖只应计 10 分。切换版本，用同一次碰撞验证修复结果。</p></div>
-      <div className="studio-actions">{live ? <a href="./">返回精选案例</a> :
+      <div className="studio-actions">{live ? <a href="./">返回精选案例</a> : <>
         <button
           className="studio-primary"
-          onClick={start}
+          onClick={() => start()}
           // 没有写入口时（静态演示 / 服务端没配口令）就别让它点了：点了只会 404/403
           disabled={busy || Boolean(session && !session.write_enabled)}
           title={session && !session.write_enabled ? "没有后端：精选回放可以试玩，实时修复要在本机跑 agent web" : undefined}
-        >{busy ? "正在创建副本…" : project === "打砖块" ? "在新副本中修复" : `在「${project}」中修复`}</button>}</div>
+        >{busy ? "正在创建副本…" : project === "打砖块" ? "在新副本中修复" : `在「${project}」中修复`}</button>
+        <button className="studio-secondary" disabled={busy || Boolean(session && !session.write_enabled)}
+          onClick={() => start(true)}>派单给 worker</button></>}</div>
     </header>
     {(login || (live && session && !session.authenticated)) && <div className="studio-login">
       {session?.write_enabled ? <LoginForm onLogin={async password => {await api.login(password);setSession(await api.session());setLogin(false);}}/>
       : <p>实时修复需在本机配置模型、Node.js 和 Web 登录口令。精选回放可直接试玩。</p>}
     </div>}
     {error && <p role="alert" className="studio-error">{error}</p>}
+    {live && packet?.dispatch && <section className="studio-dispatch" aria-label="派单审批">
+      <div><strong>{packet.dispatch.worker}</strong><p>{packet.dispatch.task}</p>
+        <small>允许修改的文件 · 本次副本 / <code>{packet.dispatch.file}</code></small></div>
+      {packet.dispatch.status === "pending" && packet.status === "paused"
+        ? <div className="studio-actions"><button className="studio-primary" disabled={busy} onClick={() => decide(true)}>批准派单</button>
+          <button className="studio-secondary" disabled={busy} onClick={() => decide(false)}>拒绝派单</button></div>
+        : <strong role="status">{{approved:"已批准派单", denied:"已拒绝，worker 未启动", pending:"正在处理派单"}[packet.dispatch.status]}</strong>}
+    </section>}
     <div className="memory-toggle"><button aria-expanded={memoryOpen} onClick={()=>setMemoryOpen(v=>!v)}>
       项目记忆 <span aria-hidden="true">{memoryOpen ? "▴" : "▾"}</span></button></div>
     {memoryOpen && <ProjectMemory project={live ? packet?.project_memory?.project ?? "打砖块" : project}
@@ -252,7 +271,7 @@ export default function Studio() {
       </section>
     </div>
     {live && packet?.status === "paused" && packet.question && <p>{packet.question}</p>}
-    {live && (packet?.status === "finished" || (packet?.status === "paused" && packet.question)) && <form className="studio-followup" onSubmit={e => {e.preventDefault();void send();}}>
+    {live && !packet?.dispatch && (packet?.status === "finished" || (packet?.status === "paused" && packet.question)) && <form className="studio-followup" onSubmit={e => {e.preventDefault();void send();}}>
       <input name="message" autoComplete="off" aria-label={packet.status === "paused" ? "回答 Agent" : "继续修改游戏规则"}
         placeholder={packet.status === "paused" ? "输入回答…" : "继续修改这一版的游戏规则…"} value={text} onChange={e => setText(e.target.value)}/>
       <button disabled={busy || !text.trim()}>发送</button></form>}

@@ -19,12 +19,12 @@ from server.graph.state import AgentState
 Route = Literal["tools", "gate", "__end__"]
 
 
-def route_after_agent(state: AgentState) -> Route:
+def route_after_agent(state: AgentState, *, has_command: bool = True) -> Route:
     """有工具调用就去执行工具；危险调用先过 gate；否则结束。"""
     calls = pending_tool_calls(state)
     if not calls:
         return END
-    if any(approval_reason(call) for call in calls):
+    if has_command and any(approval_reason(call) for call in calls):
         return "gate"
     return "tools"
 

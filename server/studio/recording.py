@@ -103,6 +103,10 @@ def project(path: Path) -> dict:
         payload = {}
         if kind == "run.started":
             result["model"] = data.get("model", "")
+        elif kind == "approval.requested" and data.get("dispatch"):
+            result["dispatch"] = {**data["dispatch"], "status": "pending"}
+        elif kind == "approval.resolved" and "dispatch" in result:
+            result["dispatch"]["status"] = data["status"]
         elif kind == "memory.loaded":
             result["project_memory"] = {"project": data["project"], "notes": data["notes"]}
             continue
@@ -140,7 +144,7 @@ def project(path: Path) -> dict:
                 context["input_tokens"] = usage.get("input_tokens")
                 context["output_tokens"] = usage.get("output_tokens")
             continue
-        elif kind == "tool.result":
+        elif kind in ("tool.result", "worker.tool.result"):
             payload = {"tool": data.get("name"), "ok": data.get("ok"), "duration_ms": data.get("duration_ms")}
         elif kind == "ask.requested":
             result["question"] = data.get("question")

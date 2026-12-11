@@ -57,7 +57,7 @@ def _empty_tree_message(path: str) -> str:
     return f"{path} 下没有文件"
 
 
-def build_fs_tools(workspace: str, *, readonly: bool = False) -> list[BaseTool]:
+def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str | None = None) -> list[BaseTool]:
     """为一棵工作目录构建文件工具。
 
     ``readonly=True`` 时只返回 ``list_files`` / ``read_file``：team 模式的 worker
@@ -200,6 +200,10 @@ def build_fs_tools(workspace: str, *, readonly: bool = False) -> list[BaseTool]:
         if not target.exists():
             return fail(f"ERROR: 文件不存在：{path}", start, path=path)
         try:
+            if editable_file is not None and (
+                path != editable_file or target != root / editable_file or target.stat().st_nlink != 1
+            ):
+                return fail(f"ERROR: 本次派单只允许修改副本中的 {editable_file}", start, path=path)
             text = target.read_text(encoding="utf-8")
         except OSError as exc:
             return fail(f"ERROR: 读取失败：{exc}", start, path=path)
@@ -236,5 +240,7 @@ def build_fs_tools(workspace: str, *, readonly: bool = False) -> list[BaseTool]:
 
     if readonly:
         return [list_files, read_file]
+    if editable_file is not None:
+        return [read_file, edit_file]
 
     return [list_files, read_file, write_file, edit_file]
