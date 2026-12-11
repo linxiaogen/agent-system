@@ -171,7 +171,7 @@ def project(events, selected_seq: int | None = None) -> dict[str, Any]:
 
 @router.get("/{run_id}/context")
 def inspect_context(run_id: str, response: Response, seq: int | None = Query(None, gt=0)):
-    if not is_valid_run_id(run_id) or not runs.event_path(run_id).is_file():
+    if not is_valid_run_id(run_id) or runs.event_path(run_id).with_suffix(".blind").exists() or not runs.event_path(run_id).is_file():
         raise HTTPException(404, "没有这个运行")
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Vary"] = "Cookie"

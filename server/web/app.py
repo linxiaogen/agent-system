@@ -39,7 +39,7 @@ from server.web import auth, runner
 from server.web import studio_memory, studio_regressions
 from server.web import workspace as workspace_browser
 from server.web import context_inspection
-from server.web import chat_library
+from server.web import blind_reviews, chat_library
 from server import chat_materials
 from server.tools.materials import validate_files
 from server.studio.memory import DEFAULT_PROJECT, ProjectName
@@ -62,6 +62,7 @@ app.include_router(studio_regressions.router)
 app.include_router(workspace_browser.router)
 app.include_router(context_inspection.router)
 app.include_router(chat_library.router)
+app.include_router(blind_reviews.router)
 
 
 @app.exception_handler(runner.CapacityError)
@@ -80,7 +81,7 @@ def _checked(run_id: str) -> str:
     真机事故：Windows 上 ``%5C`` 能过路由匹配，``..\\..\\.tmp\\x`` 会被写到
     ``data/weblogs`` 之外。这里统一挡掉，顺便对外只说「没有这个 run」。
     """
-    if not is_valid_run_id(run_id):
+    if not is_valid_run_id(run_id) or runstore.event_path(run_id).with_suffix(".blind").exists():
         raise HTTPException(status_code=404, detail=f"没有这个 run：{run_id}")
     return run_id
 

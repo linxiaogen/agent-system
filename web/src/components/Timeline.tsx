@@ -27,6 +27,7 @@ interface Props {
   onAnswer: (text: string) => void;
   /** 失败后重跑（同一个任务/模式，新开一个 run） */
   onRetry?: () => void;
+  onSaveQuestion?: (text:string, seq:number)=>void;
 }
 
 const TONE: Record<string, string> = {
@@ -110,7 +111,7 @@ export function Timeline({
   finished = false,
   onDecide,
   onAnswer,
-  onRetry,
+  onRetry, onSaveQuestion,
   evidence, onEvidence,
 }: Props) {
   if (blocks.length === 0) {
@@ -177,6 +178,7 @@ export function Timeline({
         return (
           <div className="rounded-lg border border-line border-l-2 border-l-accent/50 bg-panel2/60 px-3.5 py-2.5">
             {block.streaming ? <div className="caret whitespace-pre-wrap break-words text-[13px]">{block.text}</div> : answer(block)}
+            {!block.streaming && onSaveQuestion && <button className="work-draft-link" onClick={()=>onSaveQuestion(block.text,block.id)}>保存为评测题</button>}
           </div>
         );
 
@@ -319,6 +321,7 @@ export function Timeline({
             </div>
             <div className="px-3.5 py-2.5">
               {answer(block)}
+              {onSaveQuestion && <button className="work-draft-link" onClick={()=>onSaveQuestion(block.text,block.id)}>保存为评测题</button>}
             </div>
           </div>
         );

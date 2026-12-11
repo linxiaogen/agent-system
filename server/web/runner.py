@@ -164,12 +164,18 @@ def start_run(
     n: int | None = None,
     selected_files: list[str] | None = None,
     attachment_ids: list[str] | None = None,
+    model: str | None = None,
+    evaluation: bool = False,
 ) -> Handle:
     """按模式拼 argv。任务文本作为单个参数传入，不会变成 shell 注入。"""
     if mode not in MODE_LIMITS:
         raise ValueError(f"不支持的 mode：{mode}")
 
     argv = [sys.executable, "-m", "cli.main", mode, task, "-w", str(workspace)]
+    if model:
+        argv.extend(["--model", model])
+    if evaluation and mode == "run":
+        argv.append("--no-workspace-context")
     for name in selected_files or []:
         argv.append(f"--file={name}")
     for key in attachment_ids or []:

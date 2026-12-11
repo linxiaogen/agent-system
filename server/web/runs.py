@@ -164,7 +164,7 @@ def summarise(path: Path) -> dict[str, Any]:
 def list_runs(limit: int = 100) -> list[dict[str, Any]]:
     """最近的 run 排前面。"""
     paths = sorted(
-        log_dir().glob("*.jsonl"),
+        (p for p in log_dir().glob("*.jsonl") if not p.with_suffix(".blind").exists()),
         key=lambda path: path.stat().st_mtime,
         reverse=True,
     )
