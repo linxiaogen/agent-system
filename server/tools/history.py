@@ -4,6 +4,7 @@ from typing import Annotated
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
+from server.events import redact_text
 
 
 @tool
@@ -14,7 +15,7 @@ def recall_tool_result(call_id: str, messages: Annotated[list, InjectedState("me
         return "ERROR: offset 必须为非负整数"
     for message in reversed(messages):
         if isinstance(message, ToolMessage) and message.tool_call_id == call_id:
-            content = str(message.content)
+            content = redact_text(str(message.content))
             end = min(len(content), offset + 4000)
             return f"字符 {offset}..{end} / {len(content)}\n" + content[offset:end]
     return "ERROR: 当前会话没有这条工具结果"

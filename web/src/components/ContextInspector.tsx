@@ -1,9 +1,13 @@
 import { useEffect, useId, useState } from "react";
 import { request } from "../api";
 import type { RunEvent } from "../types";
+import type { HistoryIndex } from "../history";
+import { HistorySummary } from "./HistoryRecovery";
 import "./context-inspector.css";
 
 interface Props {
+  history?: HistoryIndex;
+  jump?: (seq:number)=>void;
   runId: string;
   events: RunEvent[];
   authenticated: boolean;
@@ -161,7 +165,7 @@ const refreshEvents = new Set([
   "fanout.planned", "worker.result", "fanout.joined", "run.paused", "run.finished", "run.failed",
 ]);
 
-function PrivateInspection({ runId, events }: Pick<Props, "runId" | "events">) {
+function PrivateInspection({ runId, events, history, jump }: Omit<Props, "authenticated" | "demo">) {
   const [seq, setSeq] = useState<number | null>(null);
   const [data, setData] = useState<Inspection | null>(null);
   const [error, setError] = useState("");
@@ -199,6 +203,7 @@ function PrivateInspection({ runId, events }: Pick<Props, "runId" | "events">) {
   const recentCompressed = data.calls.filter(call => call.has_compressed).at(-1);
   return (
     <>
+      {history && <HistorySummary index={history} calls={data.calls} select={setSeq} jump={jump}/>}
       <div className="ci-picker">
         <label htmlFor={selector}>模型调用</label>
         <select id={selector} value={seq ?? selected?.seq ?? ""} onChange={e => setSeq(Number(e.target.value))}>
@@ -215,14 +220,14 @@ function PrivateInspection({ runId, events }: Pick<Props, "runId" | "events">) {
   );
 }
 
-export function ContextInspector({ runId, events, authenticated, demo }: Props) {
+export function ContextInspector({ runId, events, authenticated, demo, history, jump }: Props) {
   const title = useId();
   return (
     <section className="context-inspector" aria-labelledby={title}>
       <h2 id={title}>上下文检查器</h2>
       {demo ? <p>演示回放仅提供公开事件，模型请求快照需在运行服务中登录查看。</p>
         : !authenticated ? <p>登录后可查看每次模型调用的输入。</p>
-        : <PrivateInspection key={runId} runId={runId} events={events} />}
+        : <PrivateInspection key={runId} runId={runId} events={events} history={history} jump={jump}/>}
     </section>
   );
 }

@@ -14,6 +14,7 @@ M0 只有两个节点：
 from typing import Any, Callable
 
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages.ai import add_usage
 from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 from langgraph.types import interrupt
@@ -22,7 +23,9 @@ from server.graph.policy import approval_reason, decision_status, pending_tool_c
 from server.graph.context import select_context
 from server.graph.model_input import compact_target, input_limit, invoke_recorded
 from server.graph.state import AgentState
+from server.guard import strip_simulated_calls
 from server.obs import dump_message
+from server.tools.conversation import clean_history_refs
 
 SYSTEM_PROMPT = """你是一个在本地工作区里干活的工程 agent。
 
@@ -80,11 +83,13 @@ def require_fit(context: dict) -> None:
 def make_call_model(
     *,
     model: Any,
+    answer_model: Any,
     logger: Any,
     system_prompt: str = SYSTEM_PROMPT,
     before_model: Callable | None = None,
     schema_tokens: int = 0,
     image_loader: Callable | None = None,
+    select_model: Callable | None = None,
 ) -> Callable[..., Any]:
     """返回一个 LangGraph 节点函数（异步）。
 
@@ -92,28 +97,15 @@ def make_call_model(
     生产时传 ``server.events.EventBus``。
     """
 
-    async def call_model(state: AgentState, config: RunnableConfig | None = None) -> dict:
-        if before_model is not None:
-            await before_model(state)
-        budget = dict(state["budget"])  # 没有 reducer，必须整份返回
-        budget.setdefault("max_tokens", 0)
-        budget.setdefault("tokens_used", 0)
-
-        reason = _stop_reason(budget)
-        if reason:
-            # M5：节点主动往 custom 流里写事件（不是让前端去猜 updates 的结构）
-            get_stream_writer()({"type": "budget.exhausted", "reason": reason})
-            return {"messages": [AIMessage(content=reason)], "budget": budget}
+    async def invoke(active, messages, context, budget, config):
         budget["steps_used"] += 1
-
-        messages, context = model_input(state, system_prompt, schema_tokens)
         selection = logger.log("context.selected", step=budget["steps_used"], **context)
         require_fit(context)
 
         # Link the private snapshot to this selection even when workers share a step.
         metadata = (config or {}).get("metadata", {})
         attribution = {k: metadata[k] for k in ("worker", "round") if type(metadata.get(k)) is int}
-        reply = await invoke_recorded(model, logger, messages, image_loader=image_loader,
+        reply = await invoke_recorded(active, logger, messages, image_loader=image_loader,
                                       context_seq=getattr(selection, "seq", None), step=budget["steps_used"],
                                       **attribution)
         usage = getattr(reply, "usage_metadata", None) or {}
@@ -138,6 +130,54 @@ def make_call_model(
             message=dump_message(reply),
             usage=dict(usage) if usage else None,
         )
+        return reply
+
+    async def call_model(state: AgentState, config: RunnableConfig | None = None) -> dict:
+        if before_model is not None:
+            await before_model(state)
+        budget = dict(state["budget"])
+        budget.setdefault("max_tokens", 0)
+        budget.setdefault("tokens_used", 0)
+        reason = _stop_reason(budget)
+        if reason:
+            get_stream_writer()({"type": "budget.exhausted", "reason": reason})
+            return {"messages": [AIMessage(content=reason)], "budget": budget}
+
+        active, prompt, schema = model, system_prompt, schema_tokens
+        if select_model:
+            active, prompt, schema = select_model(
+                state["messages"], last_step=budget["steps_used"] + 1 == budget["max_steps"],
+            )
+        messages, context = model_input(state, prompt, schema)
+        reply = await invoke(active, messages, context, budget, config)
+        combined = reply.usage_metadata
+        for attempt in range(2):
+            if not isinstance(reply.content, str):
+                break
+            body, simulated = strip_simulated_calls(reply.content)
+            body, invalid = clean_history_refs(body, messages, state["messages"])
+            if not (invalid or simulated):
+                break
+            logger.log("answer.checked", step=budget["steps_used"], invalid_refs=invalid,
+                       simulated_calls=simulated)
+            if reply.tool_calls or body.strip():
+                reply = reply.model_copy(update={"content": body})
+                break
+            # 回答只剩协议或假标记时，最多给一次不绑定工具的作答机会。原答只留在模型日志。
+            if not attempt and not _stop_reason(budget):
+                instruction = prompt + "\n请用自然语言直接回答，不要生成工具调用。只可复制本轮命中原文的 ref，没有依据就说明无法确认。"
+                retry_messages, retry_context = model_input(state, instruction, 0)
+                if retry_context["fits"]:
+                    messages, context = retry_messages, retry_context
+                    reply = await invoke(answer_model, messages, context, budget, config)
+                    if reply.usage_metadata:
+                        combined = add_usage(combined, reply.usage_metadata)
+                    if not reply.tool_calls and reply.content:
+                        continue
+            reply = AIMessage("模型未返回有效回答，无法确认。")
+            break
+        if combined is not reply.usage_metadata:
+            reply = reply.model_copy(update={"usage_metadata": combined})
         return {"messages": [reply], "budget": budget, "digest": context["digest"]}
 
     return call_model

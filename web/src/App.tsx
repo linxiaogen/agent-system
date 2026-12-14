@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "./api";
 import { buildTimeline } from "./blocks";
+import { historyIndex } from "./history";
 import { evidenceIndex } from "./evidence";
 import type { Claim } from "./evidence";
 import { EvidencePanel } from "./components/EvidencePanel";
@@ -195,6 +196,7 @@ export default function App() {
 
   const events = useMemo(() => stream.events.filter(event => event.run_id === current?.run_id), [stream.events, current?.run_id]);
   const timeline = useMemo(() => buildTimeline(events), [events]);
+  const history = useMemo(() => historyIndex(events), [events]);
   const evidence = useMemo(() => evidenceIndex(events), [events]);
   const [shownClaim,setShownClaim] = useState<{run:string;claim:Claim} | null>(null);
   function jumpToEvent(seq: number) {
@@ -566,7 +568,7 @@ export default function App() {
                 <div className="work-inspection" key={current.run_id + view}>
                   {view === "团队协作" && <TeamInvestigation events={events} task={current.task}
                     index={evidence} onEvidence={claim => setShownClaim({run: current.run_id, claim})}/>}
-                  {view === "上下文" && <ContextInspector runId={current.run_id} events={events}
+                  {view === "上下文" && <ContextInspector runId={current.run_id} events={events} history={history} jump={jumpToEvent}
                     authenticated={Boolean(session?.authenticated)} demo={demo}/>}
                   {view === "运行对照" && <RunComparison current={current} runs={runs} events={events}
                     authenticated={Boolean(session?.authenticated)} demo={demo}
@@ -578,7 +580,7 @@ export default function App() {
                 </div>
               ) : <>
               {current?.task && (
-                <div className="mx-auto w-full max-w-[1120px] px-5 pt-4">
+                <div className="mx-auto w-full max-w-[1120px] px-5 pt-4" tabIndex={-1} id={"proof-event-"+history.starts[0]}>
                   <div className="rounded-lg border border-line/60 bg-panel/40 px-3.5 py-2">
                     <div className="text-[10.5px] tracking-wider text-dim/70">任务</div>
                     <div className="mt-0.5 text-[12.5px] leading-relaxed text-text/90">
@@ -607,6 +609,7 @@ export default function App() {
               {requiresLogin ? (
                 <p className="px-5 py-4 text-sm text-dim">登录后可查看这次运行的工作区文件和结论依据。</p>
               ) : <Timeline
+                key={current?.run_id} history={history} jump={jumpToEvent}
                 evidence={evidence} onEvidence={claim=>current && setShownClaim({run:current.run_id,claim})}
                 blocks={timeline.blocks}
                 canAct={canAct}

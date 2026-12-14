@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
@@ -33,6 +34,8 @@ _ARTIFACT_KEYS = {"diff", "path", "kind"}
 #: 它们的 token 不转成 msg.delta——否则网页上会出现一坨原始 JSON。
 #: 对应的人类可读信息由 fanout.planned / team.worker / team.review 等事件承载。
 _INTERNAL_NODES = {"supervisor", "planner", "worker", "reduce"}
+_CHECK_PREFIXES = ("【历史:", "【历史：", "<｜dsml｜", "<|dsml|", "<tool_call")
+_PREFIX_LENGTH = max(map(len, _CHECK_PREFIXES))
 
 
 class Translator:
@@ -59,6 +62,9 @@ class Translator:
             "total_tokens": 0,
         }
         self.final_text = ""
+        self._sent = 0
+        self._pending = ""
+        self._wait_for_answer = False
         #: 最后一次 run_command 的退出码。结论要跟它对账——见 honesty_issue()
         self.last_exit: int | None = None
 
@@ -98,7 +104,23 @@ class Translator:
         if node in _INTERNAL_NODES:
             return
         text = chunk.content
-        if isinstance(text, str) and text:
+        if not isinstance(text, str) or not text or self._wait_for_answer:
+            return
+        # 正文照常流式输出。协议开头可能横跨多个 token，命中后等节点核验再发余下部分。
+        text = self._pending + text
+        self._pending = ""
+        for match in re.finditer("[【<]", text):
+            tail = text[match.start():match.start() + _PREFIX_LENGTH].lower()
+            if tail.startswith(_CHECK_PREFIXES):
+                self._wait_for_answer = True
+            elif any(prefix.startswith(tail) for prefix in _CHECK_PREFIXES):
+                self._pending = text[match.start():]
+            else:
+                continue
+            text = text[:match.start()]
+            break
+        if text:
+            self._sent += len(text)
             self.bus.emit("msg.delta", text=text, node=node)
 
     # ------------------------------------------------------------------ #
@@ -158,6 +180,11 @@ class Translator:
                 self.bus.emit("worker.tool.call", **self.worker_fields, **call)
             return
 
+        if (self._wait_for_answer or self._pending) and len(text) > self._sent:
+            self.bus.emit("msg.delta", text=text[self._sent:], node=node)
+        self._sent = 0
+        self._pending = ""
+        self._wait_for_answer = False
         self.bus.emit(
             "msg.completed",
             node=node,

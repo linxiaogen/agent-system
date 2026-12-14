@@ -219,7 +219,7 @@ export function buildTimeline(events: RunEvent[]): Timeline {
         closeStream();
         const target = event.data.call_id ? byCallId.get(event.data.call_id) : undefined;
         const result: ToolResultData = {
-          ...(event.data.evidence ? {seq:id} : {}),
+          ...(event.data.evidence || ["search_history","read_history","recall_tool_result"].includes(event.data.name) ? {seq:id} : {}),
           ok: event.data.ok,
           output: event.data.output,
           durationMs: event.data.duration_ms,
