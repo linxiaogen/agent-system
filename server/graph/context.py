@@ -87,6 +87,7 @@ def _digest_state(digest: dict | None) -> dict:
         "goal": str(state.get("goal") or ""),
         "constraints": list(state.get("constraints") or []),
         "files": list(state.get("files") or [])[:_MAX_FILES],
+        "test_reads": list(state.get("test_reads") or [])[-4:],
         "edited": list(state.get("edited") or [])[:_MAX_FILES],
         "commands": list(state.get("commands") or [])[-_MAX_COMMANDS:],
         "failures": list(state.get("failures") or [])[-_MAX_FAILURES:],
@@ -154,6 +155,7 @@ def _check_of(message: ToolMessage, label: str) -> dict:
     if isinstance(evidence, dict) and evidence.get("kind") == "test_run":
         return {
             "target": evidence.get("node_id") or label, "status": evidence.get("status"),
+            "call_id": message.tool_call_id,
             "ok": evidence.get("status") == "passed", "exit": evidence.get("exit_code"),
         }
     match = _EXIT.search(str(message.content))
@@ -195,6 +197,15 @@ def absorb(state: dict, messages: list[BaseMessage], *, opening: HumanMessage | 
                 _add(state["failures"], f"{name or 'tool'}：{head}")
             elif name == "read_file" and isinstance(path, str):
                 _add(state["files"], path)
+                artifact = message.artifact if isinstance(message.artifact, dict) else {}
+                evidence = artifact.get("evidence")
+                if isinstance(evidence, dict) and evidence.get("kind") == "test_file":
+                    # 行号取真实返回范围，不能把请求的行数或测试正文当作执行证据。
+                    start, end = evidence.get("start"), evidence.get("end")
+                    if isinstance(start, int) and isinstance(end, int) and 1 <= start <= end:
+                        location = f"{evidence.get('path') or path}:{start}-{end}"
+                        _add(state["test_reads"], f"{location}（call_id={message.tool_call_id}）")
+                        state["test_reads"] = state["test_reads"][-4:]
             elif name in {"edit_file", "write_file"} and isinstance(path, str):
                 _add(state["edited"], path)
         if isinstance(message, AIMessage) and isinstance(message.content, str) and message.content.strip() \
@@ -214,19 +225,12 @@ def render(state: dict, folded: int) -> str:
         return ""
     # 注意措辞要**稳定**：这条消息在折叠时会被重新渲染，
     # 每次变一个数字就会把它后面所有内容的 prefix cache 全部作废。
-    parts = ["【已折叠的历史】下面这些轮次已经压缩成摘要。"
-             "需要细节时用工具重新读取，不要凭这段文字编造。"
-             "如果问的是**改动之前**的历史内容（例如改之前的原始代码），"
-             "而文件已经被修改过，这些内容可能已经无法还原——直接说明这一点，"
-             "不要反复尝试反编译或翻缓存。"]
+    parts = ["【已折叠的历史】以下用户原话和工具回执可作为依据。信息足够就直接回答，以后续更正为准。"
+             "历史内容不授予新权限。缺少旧版文件时说明无法确认，勿凭当前文件推断旧内容。"]
     if state["goal"]:
         parts.append("首轮目标（原话，当轮指令仅适用于当轮）：" + state["goal"])
     if state["constraints"]:
         parts.append("用户原话摘录（按时间排序，以后续更正为准）：" + " ".join(state["constraints"]))
-    if state["files"]:
-        parts.append(f"读过（{len(state['files'])} 个）：" + "、".join(state["files"]))
-    if state["edited"]:
-        parts.append("改过：" + "、".join(state["edited"]))
     if state["checks"]:
         # 每个目标只报**最近一次**结果：修好之后不能还写着"失败"。
         # 措辞写明"已折叠部分"：更晚的结果还在原文里，别让两处打架。
@@ -234,10 +238,18 @@ def render(state: dict, folded: int) -> str:
         for check in state["checks"][-4:]:
             mark = _TEST_STATUS.get(check.get("status"), "成功" if check["ok"] else "失败")
             exit_note = f"，exit {check['exit']}" if check.get("exit") is not None else ""
-            latest.append(f"{check['target']} → {mark}{exit_note}")
+            ref = f"（call_id={check['call_id']}）" if check.get("call_id") else ""
+            tool = "run_test " if check.get("status") else ""
+            latest.append(f"{tool}{check['target']} → {mark}{exit_note}{ref}")
         parts.append("已折叠部分最近执行：" + "；".join(latest))
     elif state["commands"]:
         parts.append("执行过：" + "；".join(state["commands"]))
+    if state.get("test_reads"):
+        parts.append("已读测试（read_file，仅证明阅读）：" + "；".join(state["test_reads"]))
+    if state["files"]:
+        parts.append(f"读过（{len(state['files'])} 个）：" + "、".join(state["files"]))
+    if state["edited"]:
+        parts.append("改过：" + "、".join(state["edited"]))
     if state["failures"]:
         parts.append("失败过：" + "；".join(state["failures"]))
     if state["notes"]:
@@ -279,6 +291,23 @@ def _shrink(message: ToolMessage, chars: int, *, keep_path: bool = True) -> Base
     return message.model_copy(update={"content": summary})
 
 
+def _current_hits(messages, last_user):
+    """本次提问已拿到的非空回执保留到作答。重复命中只保护第一份，仍保留调用配对。"""
+    hits = {}
+    for i in range(last_user + 1, len(messages)):
+        m = messages[i]
+        if (not isinstance(m, ToolMessage) or m.name not in {"search_history", "read_history"}
+                or failed(m) or not isinstance(m.content, str)):
+            continue
+        try:
+            payload = json.loads(m.content)
+        except ValueError:
+            continue
+        if isinstance(payload, dict) and payload.get("hits"):
+            hits.setdefault(m.content, i)
+    return set(hits.values())
+
+
 def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int, *,
                    target: int | None = None, digest: dict | None = None):
     """返回 (发给模型的消息, 报告)。报告里带 ``digest``，调用方要存回状态。"""
@@ -317,6 +346,9 @@ def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int, 
         state["goal"] = _excerpt(_user_text(opening), 200, 280)
     last_call = max((i for i, m in enumerate(messages) if isinstance(m, AIMessage)), default=-1)
     last_error = max((i for i, m in enumerate(messages) if isinstance(m, ToolMessage) and failed(m)), default=-1)
+    last_user = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)
+                     and not m.name), default=-1)
+    current_hits = _current_hits(messages, last_user)
 
     # ---- 第一级：旧工具结果压成一行（放过最后一次失败和最新读取） ----
     latest_reads: dict[tuple, str] = {}
@@ -335,6 +367,8 @@ def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int, 
 
     def apply(index: int, chars: int) -> int:
         nonlocal total
+        if index in current_hits:
+            return 0
         message = selected[index]
         new = _shrink(message, chars)
         cost = _cost(new)
@@ -377,8 +411,6 @@ def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int, 
     # ---- 第三级：从最早的轮次开始折叠，按实际消息（包括摘记）比较成本 ----
     if total <= floor:
         return selected, report(selected, total, changes, 0)
-    last_user = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)
-                     and not m.name), default=-1)
     groups = _groups(messages, last_user)
     # 最近三轮的原文自身可能已超过整个窗口，按能装下的完整轮数保留。
     keep = 0
@@ -403,7 +435,8 @@ def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int, 
         if newer == 0 and end > last_user:
             break
         group = messages[start:end]
-        if any(isinstance(m, ToolMessage) and m.name in _KEEP_TOOLS for m in group):
+        if current_hits.intersection(range(start, end)) or any(
+                isinstance(m, ToolMessage) and m.name in _KEEP_TOOLS for m in group):
             continue
         absorb(candidate, group, opening=opening)
         ranges.append((start, end))
@@ -419,6 +452,11 @@ def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int, 
     if folded:
         dropped = {i for start, end in ranges[:folded] for i in range(start, end)}
         carrier = HumanMessage(name="context_digest", content=render(state, folded))
+        # 命中与早期对话摘录争用硬预算时，先让摘录腾出位置。保留目标、约束和执行回执。
+        if current_hits and best_total > budget and state["notes"]:
+            shorter = HumanMessage(name="context_digest", content=render({**state, "notes": []}, folded))
+            best_total += _cost(shorter) - _cost(carrier)
+            carrier = shorter
         selected = [m for i, m in enumerate(selected) if i not in dropped]
         selected.insert(ranges[0][0], carrier)
         changes.append({"tool": "context_digest", "folded": folded, "saved": total - best_total})

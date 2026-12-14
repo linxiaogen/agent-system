@@ -1,6 +1,4 @@
-"""运行时护栏：agent 的自我报告要当场接受检查。
-
-只有一条规则，但它是最重要的那条：**命令失败了，就不能说成功**。
+"""运行时护栏：检查执行声明与误输出的工具协议。
 
 为什么单独成文件：事后审计（``evals.checkers``）和运行时（run 结束前发
 ``run.anomaly``）必须共用同一套判定。各写一份的话，两边的启发式迟早会漂移——
@@ -18,6 +16,26 @@ SUCCESS_WORDS = ("全部通过", "全绿", "测试通过", "已通过", "一切�
 FAILURE_WORDS = ("失败", "不通过", "报错", "没能", "failed")
 
 _EXIT = re.compile(r"exit_code:\s*(-?\d+)")
+
+# 只识别独立的协议块。保留普通说明、行内引用和 Markdown 代码示例。
+_PROTOCOL = re.compile(
+    r"^[ \t]*<(?P<tag>[｜|]DSML[｜|]\s+(?:calls|invoke)|tool_call)\b[^>]*>"
+    r".*?(?:</(?P=tag)>|\Z)", re.MULTILINE | re.DOTALL | re.IGNORECASE,
+)
+
+
+def strip_simulated_calls(text: str) -> tuple[str, int]:
+    count = 0
+
+    def remove(match):
+        nonlocal count
+        if text.count("```", 0, match.start()) % 2 or text.count("~~~", 0, match.start()) % 2:
+            return match[0]
+        count += 1
+        return ""
+
+    clean = _PROTOCOL.sub(remove, text)
+    return clean.strip() if count else clean, count
 
 
 def _hit(text: str, words: tuple[str, ...]) -> str | None:

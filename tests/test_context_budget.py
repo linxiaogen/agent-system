@@ -352,3 +352,30 @@ def test_digest_preserves_exact_test_receipt(status, code, label):
     selected, _ = select_context(messages, 0, 8000, target=500)
     text = next(m.content for m in selected if m.name == "context_digest")
     assert f"{node} → {label}，exit {code}" in text
+
+
+def test_fold_separates_actual_read_range_from_executed_parameter():
+    path = "tests/test_reports.py"
+    node = path + "::test_export[csv]"
+    calls = [
+        dict(name="read_file", args={"path": path, "start_line": 7, "end_line": 100}, id="read-a"),
+        dict(name="run_test", args={"node_id": node}, id="run-b"),
+    ]
+    read = dict(kind="test_file", path=path, start=7, end=16, excerpt="not part of the summary")
+    tested = dict(kind="test_run", node_id=node, status="passed", exit_code=0)
+    messages = _reads(12)
+    messages[2:2] = [
+        AIMessage("", tool_calls=calls),
+        ToolMessage("source", name="read_file", tool_call_id="read-a", artifact={"evidence": read}),
+        ToolMessage("passed", name="run_test", tool_call_id="run-b", artifact={"evidence": tested}),
+    ]
+    previous = None
+    for _ in range(2):
+        selected, report = select_context(messages, 0, 8000, target=500, digest=previous)
+        [text] = [m.content for m in selected if m.name == "context_digest"]
+        [reading] = [line for line in text.splitlines() if "call_id=read-a" in line]
+        [execution] = [line for line in text.splitlines() if "call_id=run-b" in line]
+        assert "已读测试" in reading and f"{path}:7-16" in reading and "通过" not in reading
+        assert "run_test" in execution and f"{node} → 通过，exit 0" in execution
+        assert read["excerpt"] not in text
+        previous = report["digest"]

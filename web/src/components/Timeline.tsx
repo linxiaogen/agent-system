@@ -8,9 +8,13 @@ import { Markdown } from "./Markdown";
 import { PlanCard } from "./PlanCard";
 import { ToolCard } from "./ToolCard";
 import { CitedAnswer } from "./CitedAnswer";
+import { citations, marker, type HistoryIndex } from "../history";
+import { HistoryLink, HistoryRecord } from "./HistoryRecovery";
 import type { Claim, EvidenceIndex } from "../evidence";
 
 interface Props {
+  history?: HistoryIndex;
+  jump?: (seq: number) => void;
   evidence?: EvidenceIndex;
   onEvidence?: (claim: Claim) => void;
   blocks: Block[];
@@ -103,6 +107,7 @@ function WaitingHint() {
 }
 
 export function Timeline({
+  history, jump,
   blocks,
   canAct,
   waiting = false,
@@ -149,8 +154,8 @@ export function Timeline({
       {finished && !hasContent && <EmptyLogHint />}
       <div className="space-y-2.5">
         {visible.map((block) => (
-          <div key={block.id} className="block-enter" tabIndex={["materials","artifact","tool"].includes(block.kind) ? -1 : undefined}
-            id={block.kind === "materials" || block.kind === "artifact" ? "proof-event-"+block.id : block.kind==="tool" && block.result?.seq ? "proof-event-"+block.result.seq : undefined}>
+          <div key={block.id} className="block-enter" tabIndex={-1}
+            id={"proof-event-"+(block.kind==="tool" ? block.result?.seq ?? block.id : block.id)}>
             {renderBlock(block)}
           </div>
         ))}
@@ -159,8 +164,16 @@ export function Timeline({
   );
 
   function answer(block: {text: string; id: number}) {
-    if (!evidence || (!evidence.files.length && !evidence.reads.length) || !onEvidence) return <Markdown text={block.text}/>;
-    return <CitedAnswer text={block.text} at={block.id} index={evidence} onEvidence={onEvidence} flagMissing={evidence.files.length > 0}/>;
+    const links=history ? citations(history,block.text,block.id) : [];
+    const text=links.length ? block.text.replace(marker,"") : block.text;
+    return <>
+      {!evidence || (!evidence.files.length && !evidence.reads.length) || !onEvidence
+        ? <Markdown text={text}/>
+        : <CitedAnswer text={text} at={block.id} index={evidence} onEvidence={onEvidence} flagMissing={evidence.files.length > 0}/>}
+      {!!links.length && <div className="history-links">{links.map(({ref,hit})=>hit
+        ? <HistoryLink key={ref} hit={hit} jump={jump}/>
+        : <span key={ref} className="evidence-unmatched">未匹配的历史引用 {ref}</span>)}</div>}
+    </>;
   }
 
   function renderBlock(block: Block) {
@@ -191,7 +204,9 @@ export function Timeline({
           </div>
         );
 
-      case "tool":
+      case "tool": {
+        const item=history?.records.find(r=>r.seq===block.result?.seq);
+        if(item) return <HistoryRecord record={item} jump={jump}/>;
         return (
           <ToolCard
             name={block.name}
@@ -200,6 +215,7 @@ export function Timeline({
             pending={waiting && !block.result}
           />
         );
+      }
 
       case "approval":
         return (
