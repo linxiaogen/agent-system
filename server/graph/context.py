@@ -7,11 +7,11 @@
 - ``limit``：愿意发出的硬上限（策略，不是模型能力）。超过它就压。
 - ``trigger``：``limit`` 的 95%。低于这个水位什么都不做——压一次要重写前缀，
   会把 provider 的 prefix cache 打掉，压得太勤反而更贵。
-- ``target``：折到多低。一次折到底（默认 40%），换来之后几十轮都命中缓存。
+- ``target``：尽量压到的水位（默认 40%），优先保留当前问题和必要的工具回执。
 
 降到 target 走三级：旧工具结果压成一行 → 放弃"最新读取"保护再压 → 整轮折叠成
-一份**确定性摘记**（不调模型、不花钱，从事件本身就能拼出来）。摘记随 checkpoint
-一起存，下一轮直接用，不重算。
+一份**确定性摘记**（从对话和工具回执生成，无需调用模型）。摘记随 checkpoint
+一起存，后续请求根据完整历史重新选择要折叠的轮次。
 """
 from __future__ import annotations
 
@@ -34,6 +34,12 @@ KEEP_RECENT_AI = 3
 _MAX_FILES, _MAX_COMMANDS, _MAX_FAILURES, _MAX_NOTES = 40, 15, 8, 6
 _MAX_CHECKS = 8
 _DIGEST_LIMIT = 1800
+_CONSTRAINT_CHARS = 600
+_CONSTRAINT = re.compile(
+    r"约定|约束|权限|验收|规则|更正|改为|只读|只允许|仅允许|只能|仅限|禁止|不得|不允许|必须|务必|不要"
+    r"|\b(?:constraints?|requirements?|must|never|do not|read[- ]only|only allow|acceptance criteria)\b",
+    re.IGNORECASE,
+)
 
 _HISTORY_TOOLS_SOFT = 100
 _HISTORY_TOOLS_MEDIUM = 200
@@ -79,6 +85,7 @@ def _digest_state(digest: dict | None) -> dict:
     state = digest if isinstance(digest, dict) else {}
     return {
         "goal": str(state.get("goal") or ""),
+        "constraints": list(state.get("constraints") or []),
         "files": list(state.get("files") or [])[:_MAX_FILES],
         "edited": list(state.get("edited") or [])[:_MAX_FILES],
         "commands": list(state.get("commands") or [])[-_MAX_COMMANDS:],
@@ -95,69 +102,105 @@ def _add(target: list, value: str) -> None:
         target.append(value)
 
 
-def _goal_of(messages: list[BaseMessage]) -> str:
-    """整段对话的目标。它不属于任何"工具轮"，所以永远轮不到被折叠——
-    必须在压缩时主动记下来，否则摘记里会缺最关键的那一条。"""
-    for message in messages:
-        if isinstance(message, HumanMessage) and message.name not in {
-            "project_memory", "workspace_context", "context_digest"
-        } and isinstance(message.content, str) and message.content.strip():
-            return message.content.strip()[:200]
-    return ""
+def _user_text(message: HumanMessage) -> str:
+    if isinstance(message.content, str):
+        return message.content.strip()
+    # 带附件的普通对话，首块才是用户的问题。不要把附件正文提升成目标。
+    first = message.content[0] if message.content else None
+    return str(first.get("text") or "").strip() if isinstance(first, dict) else ""
 
 
-_EXIT = re.compile(r"exit_code:\s*(-?\d+)")
+def _excerpt(text: str, head: int, tail: int) -> str:
+    """开头交代任务，末尾常有范围、权限与验收要求。明确标出不连续的位置。"""
+    if len(text) <= head + tail:
+        return text
+    return text[:head] + "…（中间省略）…" + text[-tail:]
+
+
+def _remember_constraints(kept: list[str], text: str, *, covered: str = "") -> None:
+    """只摘录用户正文中的明确要求。与普通问答分开限长，避免被闲聊挤出。"""
+    if text == covered:
+        return
+    for sentence in re.split(r"(?<=[。！？；!?;])|[\r\n]+|(?<=\.)\s+", text):
+        sentence = sentence.strip()
+        if not sentence or sentence in covered:
+            continue
+        match = _CONSTRAINT.search(sentence)
+        if not match:
+            continue
+        # 特别长的单句保留命中位置附近的原话，并标明截断。
+        if len(sentence) > 200:
+            start = min(max(0, match.start() - 60), len(sentence) - 200)
+            end = start + 200
+            sentence = ("…" if start else "") + sentence[start:end] + ("…" if end < len(sentence) else "")
+        if sentence in kept:
+            kept.remove(sentence)
+        kept.append(sentence)
+        while len(" ".join(kept)) > _CONSTRAINT_CHARS:
+            kept.pop(0)
+
+
+_EXIT = re.compile(r"exit_code[:=]\s*(-?\d+)")
+_TEST_STATUS = {
+    "passed": "通过", "failed": "失败", "skipped": "跳过",
+    "not_collected": "未收集", "error": "执行错误",
+}
 
 
 def _check_of(message: ToolMessage, label: str) -> dict:
     """把一次执行结果记成"某目标最近一次的状态"，而不是一条永久失败记录。"""
+    artifact = message.artifact if isinstance(message.artifact, dict) else {}
+    evidence = artifact.get("evidence") or {}
+    if isinstance(evidence, dict) and evidence.get("kind") == "test_run":
+        return {
+            "target": evidence.get("node_id") or label, "status": evidence.get("status"),
+            "ok": evidence.get("status") == "passed", "exit": evidence.get("exit_code"),
+        }
     match = _EXIT.search(str(message.content))
     return {
         "target": label[:120] or (message.name or "tool"),
         "ok": not failed(message),
-        "exit": int(match.group(1)) if match else None,
+        "exit": artifact.get("exit_code", int(match.group(1)) if match else None),
     }
 
 
-def absorb(state: dict, messages: list[BaseMessage]) -> dict:
+def absorb(state: dict, messages: list[BaseMessage], *, opening: HumanMessage | None = None) -> dict:
     """从一组要被折叠的消息里抽出事实，合并进摘记。"""
-    # 先建 call_id → 命令，再处理结果：ToolMessage 自己不带命令原文
-    labels: dict[str, str] = {}
-    for message in messages:
-        for call in getattr(message, "tool_calls", []) or []:
-            if call.get("name") in {"run_command", "run_test"}:
-                args = call.get("args") or {}
-                labels[str(call.get("id"))] = str(args.get("command") or args.get("node_id") or "")
+    # 只把匹配到回执的操作记成事实。批量调用可能被整体拒绝，不能按请求推断成败。
+    calls = {call["id"]: call for message in messages for call in getattr(message, "tool_calls", [])
+             if call.get("id")}
 
     for message in messages:
-        if isinstance(message, HumanMessage) and not state["goal"] and message.name not in {
-            "project_memory", "workspace_context", "context_digest"
-        }:
-            if isinstance(message.content, str):
-                state["goal"] = message.content.strip()[:200]
-        for call in getattr(message, "tool_calls", []) or []:
-            name, args = call.get("name"), call.get("args") or {}
-            path = args.get("path")
-            if name == "read_file" and isinstance(path, str):
-                _add(state["files"], path)
-            elif name in {"edit_file", "write_file"} and isinstance(path, str):
-                _add(state["edited"], path)
-            elif name == "run_command" and isinstance(args.get("command"), str):
-                _add(state["commands"], args["command"].strip()[:120])
+        if isinstance(message, HumanMessage) and not message.name:
+            question = _user_text(message)
+            if message is not opening and question:
+                _add(state["notes"], "用户提问：" + _excerpt(question, 80, 120))
+            # 后续更正可能重申首轮要求，不能因为首轮已经出现过就丢掉它。
+            _remember_constraints(state["constraints"], question,
+                                  covered=state["goal"] if message is opening else "")
         if isinstance(message, ToolMessage):
-            label = labels.get(str(message.tool_call_id), "")
-            if label or message.name in {"run_command", "run_test"}:
+            call = calls.get(message.tool_call_id, {})
+            name, args = message.name or call.get("name"), call.get("args") or {}
+            path = args.get("path")
+            if name in {"run_command", "run_test"} and not str(message.content).startswith("ERROR:"):
+                label = str(args.get("command") or args.get("node_id") or "")
+                if name == "run_command":
+                    _add(state["commands"], label[:120])
                 check = _check_of(message, label)
                 # 同一目标只保留最近一次：修好之后，"失败过"必须被覆盖掉
                 state["checks"] = [c for c in state["checks"] if c["target"] != check["target"]]
                 state["checks"].append(check)
             elif failed(message):
                 head = str(message.content).splitlines()[0][:120] if str(message.content) else "失败"
-                _add(state["failures"], f"{message.name or 'tool'}：{head}")
+                _add(state["failures"], f"{name or 'tool'}：{head}")
+            elif name == "read_file" and isinstance(path, str):
+                _add(state["files"], path)
+            elif name in {"edit_file", "write_file"} and isinstance(path, str):
+                _add(state["edited"], path)
         if isinstance(message, AIMessage) and isinstance(message.content, str) and message.content.strip() \
                 and not message.tool_calls:
             note = message.content.strip().splitlines()[-1][:140]
-            _add(state["notes"], note)
+            _add(state["notes"], "助手回复：" + note)
     for key, cap in (("files", _MAX_FILES), ("edited", _MAX_FILES),
                      ("commands", _MAX_COMMANDS), ("failures", _MAX_FAILURES),
                      ("notes", _MAX_NOTES), ("checks", _MAX_CHECKS)):
@@ -177,7 +220,9 @@ def render(state: dict, folded: int) -> str:
              "而文件已经被修改过，这些内容可能已经无法还原——直接说明这一点，"
              "不要反复尝试反编译或翻缓存。"]
     if state["goal"]:
-        parts.append("目标：" + state["goal"])
+        parts.append("首轮目标（原话，当轮指令仅适用于当轮）：" + state["goal"])
+    if state["constraints"]:
+        parts.append("用户原话摘录（按时间排序，以后续更正为准）：" + " ".join(state["constraints"]))
     if state["files"]:
         parts.append(f"读过（{len(state['files'])} 个）：" + "、".join(state["files"]))
     if state["edited"]:
@@ -187,7 +232,7 @@ def render(state: dict, folded: int) -> str:
         # 措辞写明"已折叠部分"：更晚的结果还在原文里，别让两处打架。
         latest = []
         for check in state["checks"][-4:]:
-            mark = "成功" if check["ok"] else "失败"
+            mark = _TEST_STATUS.get(check.get("status"), "成功" if check["ok"] else "失败")
             exit_note = f"，exit {check['exit']}" if check.get("exit") is not None else ""
             latest.append(f"{check['target']} → {mark}{exit_note}")
         parts.append("已折叠部分最近执行：" + "；".join(latest))
@@ -196,7 +241,7 @@ def render(state: dict, folded: int) -> str:
     if state["failures"]:
         parts.append("失败过：" + "；".join(state["failures"]))
     if state["notes"]:
-        parts.append("当时的结论：" + "；".join(state["notes"]))
+        parts.append("对话摘录：" + "；".join(state["notes"]))
     text = "\n".join(parts)
     return text if len(text) <= _DIGEST_LIMIT else text[:_DIGEST_LIMIT] + "…"
 
@@ -204,17 +249,21 @@ def render(state: dict, folded: int) -> str:
 # --------------------------------------------------------------------------- #
 # 折叠
 # --------------------------------------------------------------------------- #
-def _groups(messages: list[BaseMessage]) -> list[tuple[int, int]]:
-    """连续的一轮"AI 发起工具调用 + 它的结果"，返回 [start, end) 区间。"""
+def _groups(messages: list[BaseMessage], last_user: int) -> list[tuple[int, int]]:
+    """按助手轮次分组。旧问题随回答一起折叠，工具调用和整批回执不可拆开。"""
     groups: list[tuple[int, int]] = []
     index = 0
     while index < len(messages):
         message = messages[index]
-        if isinstance(message, AIMessage) and message.tool_calls:
+        if isinstance(message, AIMessage):
+            start = index
+            if (0 < index <= last_user and isinstance(messages[index - 1], HumanMessage)
+                    and not messages[index - 1].name):
+                start -= 1
             end = index + 1
             while end < len(messages) and isinstance(messages[end], ToolMessage):
                 end += 1
-            groups.append((index, end))
+            groups.append((start, end))
             index = end
         else:
             index += 1
@@ -238,6 +287,7 @@ def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int, 
     trigger = int(budget * TRIGGER)
 
     costs = [_cost(m) for m in messages]
+    original_costs = costs.copy()
     before = sum(costs) + schema_tokens
     state = _digest_state(digest)
 
@@ -261,8 +311,10 @@ def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int, 
     selected = list(messages)
     total = before
     changes: list[dict] = []
-    if not state["goal"]:
-        state["goal"] = _goal_of(messages)
+    # checkpoint 仍保留原始消息，旧版只存前 200 字的目标也能在下一次折叠时恢复。
+    opening = next((m for m in messages if isinstance(m, HumanMessage) and not m.name and _user_text(m)), None)
+    if opening is not None:
+        state["goal"] = _excerpt(_user_text(opening), 200, 280)
     last_call = max((i for i, m in enumerate(messages) if isinstance(m, AIMessage)), default=-1)
     last_error = max((i for i, m in enumerate(messages) if isinstance(m, ToolMessage) and failed(m)), default=-1)
 
@@ -322,50 +374,54 @@ def select_context(messages: list[BaseMessage], schema_tokens: int, limit: int, 
         if saved and not any(c["call_id"] == message.tool_call_id for c in changes):
             record(index, saved)
 
-    # ---- 第三级：整轮折叠成摘记 ----
-    # 先尽量保住最近 3 轮；装不下就退到 2 轮、1 轮。
-    # 硬预算优先于"保留几轮"：能继续聊 > 保留得漂亮。
+    # ---- 第三级：从最早的轮次开始折叠，按实际消息（包括摘记）比较成本 ----
+    if total <= floor:
+        return selected, report(selected, total, changes, 0)
+    last_user = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)
+                     and not m.name), default=-1)
+    groups = _groups(messages, last_user)
+    # 最近三轮的原文自身可能已超过整个窗口，按能装下的完整轮数保留。
+    keep = 0
+    recent = schema_tokens
+    for start, end in reversed(groups[-KEEP_RECENT_AI:]):
+        recent += sum(original_costs[start:end])
+        if recent > budget:
+            break
+        keep += 1
+    candidate = _digest_state(state)
+    # 每次都从完整历史按顺序重建，只引用这次真正被折叠的用户要求。
+    candidate["constraints"] = []
+    remaining = total
+    ranges = []
     folded = 0
-    dropped: set[int] = set()
-    first_dropped: int | None = None
-    for keep in (KEEP_RECENT_AI, 2, 1):
-        progressed = False
-        for start, end in _groups(messages):
-            if total <= floor:
-                break
-            if start > last_call - keep:
-                continue
-            room = [i for i in range(start, end) if i not in dropped]
-            if not room:
-                continue
-            # 含可引用凭据的整轮不折：折了就引用不了（rules 的 query_id 只在那一轮里）
-            if any(isinstance(messages[i], ToolMessage) and messages[i].name in _KEEP_TOOLS for i in room):
-                continue
-            absorb(state, [messages[i] for i in room])
-            for i in room:
-                dropped.add(i)
-                total -= costs[i]
-            if first_dropped is None:
-                first_dropped = start
-            folded += 1
-            progressed = True
-        if total <= floor or (total <= budget and folded):
+    best_total = total
+    for index, (start, end) in enumerate(groups):
+        newer = len(groups) - index - 1
+        # 先保留三轮，压不进硬预算时逐轮让步。当前调用必须保留工具回执。
+        if best_total <= floor or (newer < max(1, keep) and best_total <= budget):
             break
-        if not progressed:
+        if newer == 0 and end > last_user:
             break
+        group = messages[start:end]
+        if any(isinstance(m, ToolMessage) and m.name in _KEEP_TOOLS for m in group):
+            continue
+        absorb(candidate, group, opening=opening)
+        ranges.append((start, end))
+        remaining -= sum(costs[start:end])
+        carrier = HumanMessage(name="context_digest", content=render(candidate, len(ranges)))
+        projected = remaining + _cost(carrier)
+        # 单轮可能比摘记更短。继续试下一轮，但只提交真正节省空间的方案。
+        if projected < best_total:
+            best_total = projected
+            folded = len(ranges)
+            state = _digest_state(candidate)
 
-    if dropped:
-        text = render(state, folded)
-        carrier = HumanMessage(name="context_digest", content=text)
-        rebuilt: list[BaseMessage] = []
-        for index, message in enumerate(selected):
-            if index in dropped:
-                if index == first_dropped:
-                    rebuilt.append(carrier)
-                    total += _cost(carrier)
-                continue
-            rebuilt.append(message)
-        selected = rebuilt
-        changes.append({"tool": "context_digest", "folded": folded, "saved": 0})
+    if folded:
+        dropped = {i for start, end in ranges[:folded] for i in range(start, end)}
+        carrier = HumanMessage(name="context_digest", content=render(state, folded))
+        selected = [m for i, m in enumerate(selected) if i not in dropped]
+        selected.insert(ranges[0][0], carrier)
+        changes.append({"tool": "context_digest", "folded": folded, "saved": total - best_total})
+        total = best_total
 
     return selected, report(selected, total, changes, folded)

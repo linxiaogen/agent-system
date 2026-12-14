@@ -28,10 +28,25 @@ def _selection(request, rows_by_seq, mode):
     return report
 
 
-def _original_outputs(results, request, mode):
+def _worker_scope(data, dispatch):
+    worker, round_no = data.get("worker"), data.get("round")
+    if type(worker) is not int:
+        return None
+    if type(round_no) is int:
+        return worker, round_no
+    # 旧版打砖块派单只有一次分工和一名 worker，且请求和结果都没记轮次。
+    if dispatch and worker == 0 and "round" not in data:
+        return worker, None
+    return None
+
+
+def _original_outputs(results, request, header):
     """Only match earlier, unique tool receipts in the same execution scope."""
     data, seq = request["data"], request["seq"]
-    if mode == "team" and not all(type(data.get(k)) is int for k in ("worker", "round")):
+    mode = header.get("mode", "run") if header else None
+    dispatch = header.get("breakout_dispatch") is True
+    scope = _worker_scope(data, dispatch)
+    if mode == "team" and scope is None:
         return {}
     outputs = {}
     for result in results:
@@ -39,8 +54,7 @@ def _original_outputs(results, request, mode):
         if result["seq"] >= seq or not isinstance(receipt.get("output"), str):
             continue
         if mode == "team":
-            if (result["type"] != "worker.tool.result" or receipt.get("worker") != data["worker"]
-                    or receipt.get("round") != data["round"]):
+            if result["type"] != "worker.tool.result" or _worker_scope(receipt, dispatch) != scope:
                 continue
         elif mode != "run" or result["type"] != "tool.result":
             continue
@@ -55,12 +69,22 @@ def _message_forms(messages, report):
                   and isinstance(m.get("tool_call_id"), str))
     changes = report.get("changes") if report and report.get("messages") == len(messages) else None
     changed = None
-    if isinstance(changes, list) and all(isinstance(c, dict) and isinstance(c.get("call_id"), str)
-                                         for c in changes):
-        changed = {c["call_id"] for c in changes}
+    digest = False
+    if isinstance(changes, list):
+        changed = set()
+        for change in changes:
+            if isinstance(change, dict) and change.get("tool") == "context_digest":
+                digest = True
+            elif isinstance(change, dict) and isinstance(change.get("call_id"), str):
+                changed.add(change["call_id"])
+            else:
+                changed = None
+                break
     for message in messages:
         if changed is None or not isinstance(message, dict):
             yield "unknown"
+        elif digest and message.get("name") == "context_digest":
+            yield "digest"
         elif not changed or (message.get("type") or message.get("role")) != "tool":
             yield "original"
         else:
@@ -143,7 +167,8 @@ def project(events, selected_seq: int | None = None) -> dict[str, Any]:
                 "seq": seq, "step": data.get("step"), "worker": data.get("worker"),
                 "round": data.get("round"), "mode": mode,
                 "has_compressed": bool(report and report.get("changes") and isinstance(messages, list)
-                                       and "compressed" in _message_forms(messages, report)),
+                                       and any(f in {"compressed", "digest"}
+                                               for f in _message_forms(messages, report))),
             })
             if selected_seq is None or selected_seq == seq:
                 target = row
@@ -158,7 +183,7 @@ def project(events, selected_seq: int | None = None) -> dict[str, Any]:
         files = target_header.get("selected_files")
         selected = {
             "seq": target["seq"],
-            "messages": _message_rows(messages, report, _original_outputs(results, target, mode))
+            "messages": _message_rows(messages, report, _original_outputs(results, target, target_header))
             if isinstance(messages, list) else None,
             "requests": [r for r in user_requests if r["seq"] < target["seq"]],
             "selected_files": [path for path in files if isinstance(path, str)] if isinstance(files, list) else [],

@@ -27,7 +27,7 @@ interface Input {
   content: unknown;
   original_output?: string;
   tool_calls?: { id?: string; name?: string; args?: unknown }[];
-  form: "compressed" | "original" | "unknown";
+  form: "compressed" | "digest" | "original" | "unknown";
 }
 
 interface Snapshot {
@@ -65,6 +65,7 @@ function display(value: unknown) {
 }
 
 function messageLabel(message: Input, snapshot: Snapshot) {
+  if (message.form === "digest") return "历史摘记";
   if (message.name === "workspace_context") return "工作区资料与记忆";
   if (message.role === "human" && Array.isArray(message.content)) return "用户请求与附件";
   if (message.name === "project_memory") return "项目记忆";
@@ -77,7 +78,8 @@ function messageLabel(message: Input, snapshot: Snapshot) {
 export function ContextSnapshot({ snapshot }: { snapshot: Snapshot }) {
   const { selection, requests, messages, selected_files } = snapshot;
   const base = useId();
-  const firstCompressed = messages?.findIndex(m => m.form === "compressed") ?? -1;
+  const firstTool = messages?.findIndex(m => m.form === "compressed") ?? -1;
+  const firstCompressed = firstTool >= 0 ? firstTool : (messages?.findIndex(m => m.form === "digest") ?? -1);
   const before = selection?.estimate_before;
   const after = selection?.estimate_after;
   const hasEstimates = before != null && after != null;
@@ -95,7 +97,7 @@ export function ContextSnapshot({ snapshot }: { snapshot: Snapshot }) {
             row.querySelector("summary")?.focus({preventScroll: true});
             row.scrollIntoView({block: "start"});
           }
-        }}>查看压缩前后</button>
+        }}>{firstTool >= 0 ? "查看压缩前后" : "查看历史摘记"}</button>
       </section>}
       {requests.length > 0 && (
         <details className="ci-requests">
@@ -125,9 +127,10 @@ export function ContextSnapshot({ snapshot }: { snapshot: Snapshot }) {
                 open={label === "用户请求" || undefined}>
                 <summary>
                   <span className="ci-index">{index + 1}</span> <strong>{label}</strong>
-                  {m.name && <code>{m.name}</code>}
+                  {m.name && m.form !== "digest" && <code>{m.name}</code>}
                   {m.path && <code>{m.path}</code>}
                   {m.form === "compressed" && <span className="ci-form ci-compressed">已压缩</span>}
+                  {m.form === "digest" && <span className="ci-form ci-compressed">已折叠</span>}
                   {m.form === "unknown" && <span className="ci-form">压缩状态未知</span>}
                 </summary>
                 {m.call_id && <small>工具调用 ID <code>{m.call_id}</code></small>}

@@ -33,6 +33,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from server.events import redact
 from server.obs import is_valid_run_id, new_run_id
 from server.store.checkpoints import list_history, open_checkpointer
 from server.web import auth, runner
@@ -179,7 +180,7 @@ async def _stream(run_id: str, after: int, follow: bool, debug: bool, private_me
                 event["type"] == "llm.request" and any(m.get("name") == "project_memory"
                     for m in event["data"].get("messages", []) if isinstance(m, dict)))):
                 continue
-            yield _sse(event)
+            yield _sse(redact(event))
 
         if not follow:
             return

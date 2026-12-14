@@ -21,7 +21,7 @@ export interface Step {
   limit?: number;
   messages?: number;
   user_messages?: number;
-  changes?: { tool: string; call_id: string; saved: number }[];
+  changes?: { tool: string; call_id?: string; folded?: number; saved: number }[];
   sources?: { kind: string; name?: string | null; call_id?: string | null }[];
   tool?: string;
   ok?: boolean;

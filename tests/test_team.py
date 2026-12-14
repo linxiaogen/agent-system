@@ -184,6 +184,9 @@ async def test_review_can_send_workers_back(tmp_path: Path) -> None:
 async def test_team_terminal_usage_counts_actual_calls(tmp_path, monkeypatch, missing, expected):
     """Two parallel workers plus a revised assignment. The receipt counts tool decisions and findings."""
     from cli import main as cli
+    from evals.context_stats import load
+
+    monkeypatch.setenv("AGENT_CONTEXT_STATS", str(tmp_path / "stats.jsonl"))
 
     class MeteredModel(TeamModel):
         async def ainvoke(self, messages, **kwargs):
@@ -217,6 +220,9 @@ async def test_team_terminal_usage_counts_actual_calls(tmp_path, monkeypatch, mi
     assert terminal["type"] == "run.finished"
     assert terminal["data"]["usage"] == report["usage"] == totals
     assert terminal["data"]["usage_complete"] is report["usage_complete"] is (missing is None)
+    [row] = load()
+    assert (row["mode"], row["steps"], row["tokens"]) == ("team", 9, expected[2])
+    assert row["usage_complete"] is (missing is None)
 
 
 async def test_round_cap_forces_a_summary(tmp_path: Path) -> None:

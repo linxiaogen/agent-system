@@ -37,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends nodejs git && r
 COPY pyproject.toml README.md ./
 COPY cli ./cli
 COPY server ./server
+COPY evals/*.py ./evals/
 # 同上：默认官方 PyPI，网络慢时可覆盖
 #   docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 ARG PIP_INDEX_URL=https://pypi.org/simple

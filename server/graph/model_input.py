@@ -15,7 +15,7 @@ def input_limit():
     """这一次请求最多愿意发多少 token（策略上限，不是模型能力）。
 
     ``AGENT_CONTEXT_WINDOW`` 是旧名字，留着兼容；新配置用 ``AGENT_CONTEXT_BUDGET``。
-    把它设成模型真实窗口是最常见的错：那等于把压缩关掉，每轮都发满窗口。
+    需要按模型实际窗口设置总预算，并留出输出空间。
     """
     window = settings_int("AGENT_CONTEXT_BUDGET",
                           settings_int("AGENT_CONTEXT_WINDOW", 524288))
@@ -23,7 +23,7 @@ def input_limit():
 
 
 def compact_target():
-    """压到多少。默认预算的 40%：一次折到底，换之后几十轮的前缀缓存命中。"""
+    """压缩的目标水位，默认为可用输入预算的 40%。"""
     budget = input_limit()
     try:
         value = float(os.getenv("AGENT_CONTEXT_TARGET", "").strip())
@@ -57,11 +57,11 @@ async def invoke_recorded(model, logger, messages, *, image_loader=None, **recor
 async def ask_role(model, logger, system, human, uploads, **record):
     if uploads is None:
         messages = [SystemMessage(content=system), HumanMessage(content=human)]
-        return await invoke_recorded(model, logger, messages, **record)
-    messages = [SystemMessage(content=system + "\n" + UPLOAD_GUIDANCE), uploads.message(human)]
+    else:
+        messages = [SystemMessage(content=system + "\n" + UPLOAD_GUIDANCE), uploads.message(human)]
     messages, report = select_context(messages, 0, input_limit(), target=compact_target())
     selection = logger.log("context.selected", **record, **report)
     if not report["fits"]:
-        raise ValueError("当前附件与任务超过模型输入窗口，请减少附件或缩短正文。")
-    return await invoke_recorded(model, logger, messages, image_loader=uploads.load_images,
+        raise ValueError("当前任务与材料超过模型输入窗口，请减少附件或缩短正文。")
+    return await invoke_recorded(model, logger, messages, image_loader=uploads.load_images if uploads else None,
                                  context_seq=getattr(selection, "seq", None), **record)

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from server.privacy import sensitive
 from server.tools.base import WorkspaceError, resolve_inside
 
 
@@ -17,7 +18,7 @@ EXCLUDED = {
 
 
 def visible(path: Path) -> bool:
-    return not any(
+    return not sensitive(path) and not any(
         part.startswith(".") or part.lower() in EXCLUDED for part in path.parts
     )
 
