@@ -45,6 +45,62 @@ def test_read_file_escape_returns_error_not_exception(workspace: Path) -> None:
     assert out.startswith("ERROR:")
 
 
+@pytest.mark.parametrize("readonly", [False, True])
+def test_file_tools_filter_private_paths_even_when_explicit(workspace, readonly):
+    from server.tools.fs import build_fs_tools
+
+    tools = build_fs_tools(str(workspace), readonly=readonly)
+    search = _by_name(tools, "search_text")
+    read = _by_name(tools, "read_file")
+    for path in [".env", "sub/.ENV.local", "sub/service.pem", "credentials.json", ".ssh/config", "key.txt"]:
+        target = workspace / path
+        target.parent.mkdir(exist_ok=True)
+        target.write_text("DEMO_CONFIG=private_fixture", encoding="utf-8")
+        assert read.invoke({"path": path}).startswith("ERROR:")
+        assert "private_fixture" not in search.invoke({"path": path, "pattern": "DEMO_CONFIG"})
+    (workspace / "app.py").write_text("print(DEMO_CONFIG)", encoding="utf-8")
+    output = search.invoke({"pattern": "DEMO_CONFIG"})
+    assert "private_fixture" not in output and "app.py:1" in output
+
+
+async def test_search_does_not_send_private_config_to_model_or_replay(workspace, monkeypatch):
+    import cli.main as cli
+    from langchain_core.messages import AIMessage
+    from server.web.app import _stream
+    from tests.test_graph import ScriptedModel, _tool_call
+
+    logs = workspace.parent / "logs"
+    monkeypatch.setattr(cli, "LOG_DIR", logs)
+    monkeypatch.setenv("AGENT_LOG_DIR", str(logs))
+    (workspace / ".env").write_text("DEMO_CONFIG=private_fixture", encoding="utf-8")
+    (workspace / "app.py").write_text("print(DEMO_CONFIG)", encoding="utf-8")
+    model = ScriptedModel([_tool_call("search_text", {"pattern": "DEMO_CONFIG"}), AIMessage("done")])
+    run = await cli._run("检查配置引用", workspace, 5, model, stream=False,
+                         db_path=workspace.parent / "test.db")
+    replay = "".join([s async for s in _stream(run["run_id"], 0, False, False)])
+    for output in [str(model.seen[-1]), Path(run["log"]).read_text(encoding="utf-8"), replay]:
+        assert "app.py:1" in output and "private_fixture" not in output
+
+
+def test_redact_configuration_values_in_logs():
+    from server.events import redact
+
+    line = "config.txt:2: AGENT_WEB_PASSWORD=fixture-value"
+    assert redact({"output": line}) == {"output": "config.txt:2: AGENT_WEB_PASSWORD=***"}
+
+
+async def test_legacy_search_replay_masks_private_hits(tmp_path, monkeypatch):
+    import json
+    from server.web.app import _stream
+
+    monkeypatch.setenv("AGENT_LOG_DIR", str(tmp_path))
+    event = {"seq": 1, "type": "tool.result", "data": {"name": "search_text",
+             "output": "src/.env.local:3: DEMO_CONFIG=fixture-value\napp.py:4: visible"}}
+    (tmp_path / "history.jsonl").write_text(json.dumps(event) + "\n", encoding="utf-8")
+    replay = "".join([s async for s in _stream("history", 0, False, False)])
+    assert "fixture-value" not in replay and "app.py:4: visible" in replay
+
+
 def test_edit_file_requires_unique_match(workspace: Path) -> None:
     edit = _by_name(build_default_tools(str(workspace)), "edit_file")
 

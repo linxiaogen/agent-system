@@ -68,9 +68,10 @@ function Evidence({ packet, step, tab }: { packet: Recording; step: Step; tab: T
       </dl>
       <details><summary>查看输入来源（含系统指令）</summary>
         <ul><li>系统指令 · 打砖块工程任务</li>{ctx.sources?.map((s,i) =>
-          <li key={i}>{s.name === "project_memory" ? "用户保存的项目约定" : s.kind === "human" ? "用户任务与约束" : s.kind === "ai" ? "模型回复与工具请求" : s.name || s.kind}
+          <li key={i}>{s.name === "context_digest" ? "历史摘记" : s.name === "project_memory" ? "用户保存的项目约定" : s.kind === "human" ? "用户任务与约束" : s.kind === "ai" ? "模型回复与工具请求" : s.name || s.kind}
             {s.call_id && <small> · {s.call_id}</small>}</li>)}</ul></details>
-      {ctx.changes?.length ? <ul>{ctx.changes.map(c => <li key={c.call_id}>{c.tool} · 历史结果压缩约 {c.saved} token</li>)}</ul>
+      {ctx.changes?.length ? <ul>{ctx.changes.map(c => <li key={c.call_id ?? c.tool}>
+        {c.folded ? `历史摘记 · 折叠 ${c.folded} 轮` : c.tool} · 约节省 {c.saved} token</li>)}</ul>
         : <p>本次输入完整保留。</p>}
       {packet.context_comparison && <details><summary>同一段历史的离线压缩试算</summary>
         <p>用第 {packet.context_comparison.step} 轮的真实输入离线试算。可用窗口缩至 {format(packet.context_comparison.limit)}，

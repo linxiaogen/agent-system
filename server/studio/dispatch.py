@@ -77,7 +77,7 @@ def build_dispatch(model, workspace, saver, bus, capture, *, database, model_fac
         inputs = {**state}
         if problem:
             inputs["messages"] = [*state["messages"], HumanMessage(brief)]
-        result = await run_worker(graph, inputs, bus, 0)
+        result = await run_worker(graph, inputs, bus, 0, round_no=1)
         messages = result["messages"]
         final = messages[-1]
         bus.log("team.worker", index=0, role=ROLE, brief=brief, text=final.content,

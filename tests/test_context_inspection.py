@@ -77,6 +77,27 @@ def test_interleaved_team_workers_with_reused_tool_ids_and_steps():
     assert old["selected"]["messages"][0]["form"] == "unknown"
 
 
+def test_roundless_dispatch_only_matches_a_unique_receipt_from_its_single_worker():
+    def inspect(dispatch=True, worker=0, copies=1, **scope):
+        rows = [event(1, "run.started", mode="team", breakout_dispatch=dispatch)]
+        for i in range(copies):
+            rows.append(event(2 + i, "worker.tool.result", worker=worker, call_id="shared",
+                              name="read_file", output="碰撞明细", **scope))
+        rows.extend([
+            selection(4, 1, ["shared"]),
+            event(5, "llm.request", step=2, worker=0, context_seq=4, messages=[tool_input("摘要")]),
+        ])
+        [message] = project(rows, 5)["selected"]["messages"]
+        assert message["form"] == "compressed" and message["content"] == "摘要"
+        return message.get("original_output")
+
+    assert inspect() == "碰撞明细"
+    assert inspect(dispatch=False) is None
+    assert inspect(worker=1) is None
+    assert inspect(copies=2) is None
+    assert inspect(round=2) is None
+
+
 def test_missing_ambiguous_and_unrelated_records_remain_unattributed():
     rows = [
         event(1, "run.started", mode="run"),
@@ -92,6 +113,26 @@ def test_missing_ambiguous_and_unrelated_records_remain_unattributed():
     assert project(rows, 6)["selected"]["selection"] is None
     assert project(rows)["selected"]["messages"] is None
     assert project([rows[0], rows[-1]])["calls"] == []
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_folded_history_is_visible_alongside_compressed_tool_receipts(mixed):
+    messages = [{"type": "human", "name": "context_digest", "content": "历史摘记"}]
+    changes = [{"tool": "context_digest", "folded": 4, "saved": 0}]
+    if mixed:
+        messages.append(tool_input("压缩后的结果"))
+        changes.append({"tool": "read_file", "call_id": "shared", "saved": 10})
+    result = project([
+        event(1, "run.started", mode="run"),
+        event(2, "tool.result", call_id="shared", name="read_file", output="原文"),
+        event(3, "context.selected", step=2, fits=True, messages=len(messages), changes=changes),
+        event(4, "llm.request", step=2, context_seq=3, messages=messages),
+    ])
+    assert result["calls"][0]["has_compressed"]
+    rows = result["selected"]["messages"]
+    assert rows[0]["form"] == "digest" and "original_output" not in rows[0]
+    if mixed:
+        assert rows[1]["form"] == "compressed" and rows[1]["original_output"] == "原文"
 
 
 @pytest.fixture

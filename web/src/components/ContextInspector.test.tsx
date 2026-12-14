@@ -45,6 +45,17 @@ describe("上下文检查器", () => {
     expect(html).toContain("&lt;script&gt;");
   });
 
+  it("只有历史摘记时也能定位压缩，不将摘记当作工具输出", () => {
+    const html = renderToStaticMarkup(<ContextSnapshot snapshot={{
+      seq: 11, requests: [], selected_files: [], selection: { estimate_before: 5000, estimate_after: 800 },
+      messages: [{ role: "human", name: "context_digest", form: "digest", content: "改过：game.js" }],
+    }}/>);
+    expect(html).toContain("本次调用已压缩");
+    expect(html).toContain("查看历史摘记");
+    expect(html).toContain("改过：game.js");
+    expect(html).not.toContain("工具原文");
+  });
+
   it("缺少快照或压缩记录时明确显示信息缺口", () => {
     const empty = { seq: 2, requests: [], selected_files: [], selection: null };
     expect(renderToStaticMarkup(<ContextSnapshot snapshot={{ ...empty, messages: null }} />))

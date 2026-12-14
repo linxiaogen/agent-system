@@ -79,6 +79,9 @@ async def test_dispatch_from_checkpoint(tmp_path, monkeypatch, approve):
     else:
         assert model.calls == 0 and path.read_bytes() == original
         assert len(packet["versions"]) == 1 and "team.planned" not in kinds and "worker.tool.call" not in kinds
+    for kind in ("worker.tool.call", "worker.tool.result", "llm.request"):
+        scopes = {(r["data"].get("worker"), r["data"].get("round")) for r in rows if r["type"] == kind}
+        assert scopes == ({(0, 1)} if approve else set()), kind
     assert note.read_bytes() == b"keep" and sibling.read_bytes() == original
     assert (case.ASSETS / "game.js").read_bytes() == original
     snapshot = path.read_bytes()

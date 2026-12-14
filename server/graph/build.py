@@ -14,11 +14,30 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from server.graph.nodes import SYSTEM_PROMPT, make_call_model, make_human_gate
+from server.graph.nodes import SYSTEM_PROMPT, make_call_model, make_human_gate, model_input, require_fit
 from server.graph.context import estimate
 from server.graph.routes import route_after_agent, route_after_gate
 from server.graph.state import AgentState
 from server.obs import NullLogger
+
+
+def _schema_tokens(tools: list[BaseTool]) -> int:
+    return estimate([convert_to_openai_tool(tool) for tool in tools])
+
+
+async def prepare_turn(*, tools: list[BaseTool], system_prompt: str, preflight: AgentState | None,
+                       new_thread: dict | None = None, **options):
+    """在 LangGraph 保存输入前检查新问题。恢复已有步骤时不注入新消息。"""
+    graph = build_agent(tools=tools, system_prompt=system_prompt, **options)
+    if preflight is not None:
+        _, report = model_input(preflight, system_prompt, _schema_tokens(tools))
+        if not report["fits"] and new_thread is not None:
+            # 首轮还没有可回退的快照。保留预算和工作区，支持在同一会话缩短后重试。
+            memory = [m for m in preflight["messages"] if m.name == "project_memory"]
+            empty = {**preflight, "messages": memory}
+            await graph.aupdate_state(new_thread, empty, as_node="agent")
+        require_fit(report)
+    return graph
 
 
 def build_agent(
@@ -52,7 +71,7 @@ def build_agent(
     builder = StateGraph(AgentState)
     builder.add_node("agent", make_call_model(
         model=bound_model, logger=logger, system_prompt=system_prompt, before_model=before_model,
-        schema_tokens=estimate([convert_to_openai_tool(tool) for tool in tools]), image_loader=image_loader,
+        schema_tokens=_schema_tokens(tools), image_loader=image_loader,
     ))
     builder.add_node("tools", ToolNode(tools, handle_tool_errors=True))
     # M2：危险调用先过这道闸；interrupt() 在节点里挂起，等人

@@ -24,6 +24,7 @@ import typer
 from filelock import FileLock, Timeout
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage, RemoveMessage
+from langgraph.graph.message import add_messages
 from langgraph.types import Command
 from rich.console import Console
 from rich.panel import Panel
@@ -31,7 +32,7 @@ from rich.table import Table
 
 from cli.render import ConsoleSink
 from server.events import EventBus, JsonlEventSink
-from server.graph.build import build_agent
+from server.graph.build import prepare_turn
 from server.graph.fanout import build_fanout_agent
 from server.graph.state import initial_state
 from server.graph.team import build_team_agent
@@ -124,8 +125,8 @@ def _existing_event_count(run_id: str) -> int:
         return sum(1 for _ in fh)
 
 
-def _graph_for(workspace, run_id, model, saver, bus, *, dispatch=False, db_path=None, model_override=None,
-               selected_files=()):
+async def _graph_for(workspace, run_id, model, saver, bus, *, dispatch=False, db_path=None, model_override=None,
+                     selected_files=(), preflight=None, new_thread=None):
     if dispatch:
         from server.studio.dispatch import build_dispatch
         from server.studio.recording import last_capture
@@ -152,8 +153,9 @@ def _graph_for(workspace, run_id, model, saver, bus, *, dispatch=False, db_path=
                        "【规则:query_id:条款编号】。query_id 仅定位这次手册检索，条款编号必须取自该次检索的 hits。"
                        "若检索结果没有支持该结论的条款（包括 hits 为空），用普通文字说明依据缺失，不加引用。"
                        "评审新玩法时，用户和手册都未约定的细节如需提及，明确标为建议或待确认项。")
-        return build_agent(model=model, tools=case.case_tools(workspace, handbook, bus), system_prompt=prompt,
-                           checkpointer=saver, logger=bus, before_model=capture)
+        return await prepare_turn(model=model, tools=case.case_tools(workspace, handbook, bus), system_prompt=prompt,
+                                  checkpointer=saver, logger=bus, before_model=capture,
+                                  preflight=preflight, new_thread=new_thread)
     from server.graph.nodes import SYSTEM_PROMPT
     prompt = SYSTEM_PROMPT + """
 普通问答可直接回答。workspace_context 是本轮按工作区载入的用户约定和检索材料。
@@ -168,9 +170,11 @@ def _graph_for(workspace, run_id, model, saver, bus, *, dispatch=False, db_path=
 阅读测试只能说明断言覆盖。用户要求实际测试时，对目标节点调用 run_test；只有该目标返回 passed 才可称该用例通过。
 没有证据时说明缺什么。只要求阅读时不要运行测试或修改文件。
 所选材料（相对路径）：""" + json.dumps(list(selected_files), ensure_ascii=False)
-    return build_agent(model=model, tools=_build_tools(workspace, selected_files), system_prompt=prompt,
-                       checkpointer=saver, logger=bus, image_loader=lambda msgs:
-                       chat_materials.image_input(msgs, db_path or DEFAULT_DB, workspace))
+    return await prepare_turn(
+        model=model, tools=_build_tools(workspace, selected_files), system_prompt=prompt,
+        checkpointer=saver, logger=bus, preflight=preflight, new_thread=new_thread,
+        image_loader=lambda msgs: chat_materials.image_input(msgs, db_path or DEFAULT_DB, workspace),
+    )
 
 
 def _bus_for(run_id: str, stream: bool) -> tuple[EventBus, JsonlEventSink]:
@@ -245,14 +249,18 @@ def _emit_anomalies(translator: Translator, bus: EventBus) -> None:
         )
 
 
-def _report(translator: Translator, sink: JsonlEventSink) -> None:
+def _record_stats(sink: JsonlEventSink, run_id: str) -> None:
     # 先记一行上下文水位（失败也不该影响收尾：趋势统计不值得让一次 run 报错）
     try:
         from evals.context_stats import record
 
-        record(sink.path, translator.bus.run_id)
-    except Exception:  # noqa: BLE001
-        pass
+        record(sink.path, run_id)
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[yellow]上下文统计记录失败（{type(exc).__name__}）[/yellow]")
+
+
+def _report(translator: Translator, sink: JsonlEventSink) -> None:
+    _record_stats(sink, translator.bus.run_id)
 
     console.print()
     if translator.final_text:
@@ -371,8 +379,8 @@ async def _run(
                 from server.studio.rules import HANDBOOK, Handbook
                 book = Handbook(HANDBOOK.read_text(encoding="utf-8"))
                 bus.log("rules.snapshot", revision=book.revision, source=book.source)
-            graph = _graph_for(workspace, run_id, model, saver, bus, dispatch=dispatch, db_path=db_path,
-                               selected_files=selected_files)
+            graph = await _graph_for(workspace, run_id, model, saver, bus, dispatch=dispatch, db_path=db_path,
+                                     selected_files=selected_files, preflight=inputs, new_thread=config)
             await _drive(graph, inputs, config, translator, bus)
             pending = _pending_request(await graph.aget_state(config))
             # run 模式的结论就是最后那条 AI 消息（已经以 msg.completed 呈现），
@@ -453,8 +461,8 @@ async def _resume(
                 raise ValueError("案例历史版本可在 Studio 中回看。实时修复请从新副本开始。")
             if not dispatch and model is None:
                 model = make_model(model_override)
-            graph = _graph_for(ws, run_id, model, saver, bus, dispatch=dispatch, db_path=db_path,
-                               model_override=model_override, selected_files=values.get("selected_files"))
+            graph = await _graph_for(ws, run_id, model, saver, bus, dispatch=dispatch, db_path=db_path,
+                                     model_override=model_override, selected_files=values.get("selected_files"))
             config = thread_config(run_id)
             if checkpoint_id:
                 config["configurable"]["checkpoint_id"] = checkpoint_id
@@ -592,14 +600,10 @@ async def _chat(
             ws = Path(workspace)
             bus, sink = _bus_for(run_id, stream)
             translator = Translator(bus)
-            graph = _graph_for(ws, run_id, model or make_model(), saver, bus, selected_files=values.get("selected_files"),
-                               db_path=db_path)
             config = thread_config(run_id)
-            snapshot = await graph.aget_state(config)
-
-            budget = dict(snapshot.values.get("budget") or {})
+            budget = dict(values.get("budget") or {})
             config["recursion_limit"] = int(budget.get("max_steps") or 30) * 2 + 4
-            history = len(snapshot.values.get("messages") or [])
+            history = len(values.get("messages") or [])
 
             messages = [HumanMessage(content=text)]
             info = None
@@ -608,10 +612,13 @@ async def _chat(
                 previous = [RemoveMessage(id=m.id) for m in values.get("messages", [])
                             if m.name == "workspace_context" and m.id]
                 messages = [*previous, *context, message]
-                if any(info.values()):
-                    (LOG_DIR / f"{run_id}.private").touch()
             elif attachment_ids:
                 raise ValueError("附件仅适用于通用对话。")
+            candidate = {**values, "messages": add_messages(values.get("messages") or [], messages)}
+            graph = await _graph_for(ws, run_id, model or make_model(), saver, bus,
+                                     selected_files=values.get("selected_files"), db_path=db_path, preflight=candidate)
+            if info and any(info.values()):
+                (LOG_DIR / f"{run_id}.private").touch()
             bus.emit("run.continued", text=text, history=history)
             if info and any(info.values()):
                 bus.emit("chat.materials", **info)
@@ -724,6 +731,7 @@ async def _fanout(
     finally:
         sink.close()
 
+    _record_stats(sink, run_id)
     console.print()
     if summary:
         console.print(Panel(summary, title="汇总", border_style="green"))
@@ -816,6 +824,7 @@ async def _team(
     finally:
         sink.close()
 
+    _record_stats(sink, run_id)
     console.print()
     if summary:
         console.print(Panel(summary, title="结论", border_style="green"))

@@ -21,6 +21,8 @@ from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
+from server.privacy import mask_config
+
 #: 兜底用的密钥形态。第一道防线是「精确匹配 LLM_API_KEY 的值」，
 #: 这条只是防别的 key 混进来（比如 agent 读到 .env 里其他服务的 token）。
 _SECRET_PATTERNS = (
@@ -37,7 +39,7 @@ def redact_text(text: str) -> str:
         text = text.replace(secret, _REDACTED)
     for pattern in _SECRET_PATTERNS:
         text = pattern.sub(_REDACTED, text)
-    return text
+    return mask_config(text)
 
 
 def redact(value: Any) -> Any:

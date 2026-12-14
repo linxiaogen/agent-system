@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from langchain_core.tools import BaseTool, tool
+from server.privacy import sensitive
 from server.tools.materials import is_test
 
 from server.tools.base import (
@@ -53,10 +54,11 @@ def _walk_files(base: Path):
     """遍历目录下的文件，跳过忽略目录和符号链接，并设一个上界防止在巨树里跑飞。"""
     seen = 0
     for dirpath, dirnames, filenames in os.walk(base):
-        dirnames[:] = sorted(d for d in dirnames if d not in _IGNORED_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in _IGNORED_DIRS and not sensitive(Path(d))
+                             and (Path(dirpath) / d).resolve() == Path(dirpath) / d)
         for name in sorted(filenames):
             path = Path(dirpath) / name
-            if path.is_symlink():
+            if path.is_symlink() or sensitive(Path(name)):
                 continue
             seen += 1
             if seen > 2000:
@@ -81,11 +83,17 @@ def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str
                    selected_files: tuple[str, ...] = ()) -> list[BaseTool]:
     """为一棵工作目录构建文件工具。
 
-    ``readonly=True`` 时只返回 ``list_files`` / ``read_file``：team 模式的 worker
+    ``readonly=True`` 时只返回列目录、读取和搜索工具：team 模式的 worker
     是**调研员**，只该看、不该改（子图里没有任何审批闸门，给了写能力就等于给了
     一张不受监督的写权限）。
     """
     root = Path(workspace).resolve()
+
+    def file_path(path: str) -> Path:
+        target = resolve_inside(root, path)
+        if sensitive(target.relative_to(root)):
+            raise WorkspaceError("敏感路径不可访问")
+        return target
 
     @tool(response_format="content_and_artifact")
     def list_files(path: str = ".", recursive: bool = False):
@@ -97,7 +105,7 @@ def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str
         """
         start = time.perf_counter()
         try:
-            target = resolve_inside(root, path)
+            target = file_path(path)
         except WorkspaceError as exc:
             return fail(f"ERROR: {exc}", start, path=path)
         if not target.exists():
@@ -107,21 +115,18 @@ def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str
 
         lines: list[str] = []
         if recursive:
-            for dirpath, dirnames, filenames in os.walk(target):
-                dirnames[:] = sorted(d for d in dirnames if d not in _IGNORED_DIRS)
-                for name in sorted(filenames):
-                    full = Path(dirpath) / name
-                    lines.append(f"{rel(root, full)}\t{full.stat().st_size}B")
-                if len(lines) > 400:
+            for full in _walk_files(target):
+                if len(lines) >= 400:
                     lines.append("...[超过 400 个文件，已截断]")
                     break
+                lines.append(f"{rel(root, full)}\t{full.stat().st_size}B")
             if not lines:
                 return ok(_empty_tree_message(path), start, path=path, count=0)
             return ok("\n".join(lines), start, path=path, count=len(lines))
 
         entries = sorted(target.iterdir(), key=lambda p: (p.is_file(), p.name))
         for entry in entries:
-            if entry.name in _IGNORED_DIRS:
+            if entry.name in _IGNORED_DIRS or sensitive(Path(entry.name)) or entry.is_symlink():
                 continue
             suffix = "/" if entry.is_dir() else f"\t{entry.stat().st_size}B"
             lines.append(f"{entry.name}{suffix}")
@@ -140,7 +145,7 @@ def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str
         """
         start = time.perf_counter()
         try:
-            target = resolve_inside(root, path)
+            target = file_path(path)
         except WorkspaceError as exc:
             return fail(f"ERROR: {exc}", start, path=path)
         if not target.exists():
@@ -192,7 +197,7 @@ def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str
         """
         start = time.perf_counter()
         try:
-            target = resolve_inside(root, path)
+            target = file_path(path)
         except WorkspaceError as exc:
             return fail(f"ERROR: {exc}", start, path=path)
 
@@ -233,7 +238,7 @@ def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str
         """
         start = time.perf_counter()
         try:
-            target = resolve_inside(root, path)
+            target = file_path(path)
         except WorkspaceError as exc:
             return fail(f"ERROR: {exc}", start, path=path)
         if not target.exists():
@@ -294,7 +299,7 @@ def build_fs_tools(workspace: str, *, readonly: bool = False, editable_file: str
         """
         start_time = time.perf_counter()
         try:
-            base = resolve_inside(root, path)
+            base = file_path(path)
         except WorkspaceError as exc:
             return fail(f"ERROR: {exc}", start_time)
         if not base.exists():

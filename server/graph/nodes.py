@@ -61,6 +61,22 @@ def _stop_reason(budget: dict) -> str | None:
     return None
 
 
+def model_input(state: AgentState, system_prompt: str, schema_tokens: int):
+    prompt = system_prompt.replace("__WORKSPACE__", state["workspace"])
+    return select_context(
+        [SystemMessage(content=prompt), *state["messages"]], schema_tokens, input_limit(),
+        target=compact_target(), digest=state.get("digest") or {},
+    )
+
+
+def require_fit(context: dict) -> None:
+    if not context["fits"]:
+        raise ContextOverflow(
+            f"必要上下文 {context['estimate_after']} tokens 超过预算 {context['limit']}，"
+            "压缩后仍然装不下。请缩小任务范围，或调大 AGENT_CONTEXT_BUDGET。"
+        )
+
+
 def make_call_model(
     *,
     model: Any,
@@ -90,21 +106,9 @@ def make_call_model(
             return {"messages": [AIMessage(content=reason)], "budget": budget}
         budget["steps_used"] += 1
 
-        prompt = system_prompt.replace("__WORKSPACE__", state["workspace"])
-        messages = [SystemMessage(content=prompt), *state["messages"]]
-        messages, context = select_context(
-            messages, schema_tokens, input_limit(),
-            target=compact_target(), digest=state.get("digest") or {},
-        )
+        messages, context = model_input(state, system_prompt, schema_tokens)
         selection = logger.log("context.selected", step=budget["steps_used"], **context)
-        if not context["fits"]:
-            # 不要再往 thread 里塞一句"超窗口"：那句话会被 checkpoint 收下，
-            # 每试一次多两条消息，会话就永久卡死了（真踩过）。直接让这次 run 失败，
-            # 历史一个字节都不动，用户还能换个更小的任务重试。
-            raise ContextOverflow(
-                f"必要上下文 {context['estimate_after']} tokens 超过预算 {context['limit']}，"
-                "压缩后仍然装不下。请缩小任务范围，或调大 AGENT_CONTEXT_BUDGET。"
-            )
+        require_fit(context)
 
         # Link the private snapshot to this selection even when workers share a step.
         metadata = (config or {}).get("metadata", {})

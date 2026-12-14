@@ -192,7 +192,10 @@ async def test_parallel_tool_calls_run_concurrently(tmp_path: Path) -> None:
 # CLI 接线
 # --------------------------------------------------------------------------- #
 async def test_cli_fanout_writes_events(tmp_path: Path, monkeypatch) -> None:
+    from evals.context_stats import load
+
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AGENT_CONTEXT_STATS", str(tmp_path / "stats.jsonl"))
     workspace = tmp_path / "ws"
     workspace.mkdir()
 
@@ -209,3 +212,6 @@ async def test_cli_fanout_writes_events(tmp_path: Path, monkeypatch) -> None:
     assert types.count("worker.result") == 3
     assert types[-1] == "run.finished"
     assert [row["seq"] for row in rows] == list(range(1, len(rows) + 1))
+    [row] = load()
+    assert row["mode"] == "fanout" and row["steps"] == 5
+    assert row["peak_after"] > 0
